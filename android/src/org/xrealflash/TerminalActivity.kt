@@ -45,36 +45,38 @@ class TerminalActivity : Activity() {
 
     private fun connect() {
         val settings = Settings(this)
-        status.text = "Подключение к ${settings.host}:${settings.port}…"
-        val network = Net.ethernet(this)
-        if (network == null) {
-            status.text = "Нет USB-сети очков. Подключите кабель с передачей данных."
-            return
-        }
+        val targets = Net.targets(this, settings.host)
+        status.text = "Подключение к очкам по SSH…"
         Thread {
-            try {
-                val session = Ssh(settings.host, settings.port, settings.user, settings.password, network)
-                ssh = session
-                session.connect()
-                val channel = session.openShell()
-                channel.setPtySize(120, 40, 1200, 600)
-                channel.connect(15_000)
-                shell = channel
-                alive = true
-                ui { status.text = "Очки: ${settings.user}@${settings.host} — можно вводить команды" }
-                val stream = channel.inputStream
-                val buffer = ByteArray(4096)
-                while (alive) {
-                    val n = stream.read(buffer)
-                    if (n < 0) break
-                    if (n > 0) append(String(buffer, 0, n, Charsets.UTF_8))
+            var last: Throwable? = null
+            for ((network, host) in targets) {
+                val session = Ssh(host, settings.port, settings.user, settings.password, network)
+                try {
+                    session.connect(8_000)
+                    val channel = session.openShell()
+                    channel.setPtySize(120, 40, 1200, 600)
+                    channel.connect(15_000)
+                    ssh = session
+                    shell = channel
+                    alive = true
+                    ui { status.text = "Очки: ${settings.user}@$host — можно вводить команды" }
+                    val stream = channel.inputStream
+                    val buffer = ByteArray(4096)
+                    while (alive) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        if (n > 0) append(String(buffer, 0, n, Charsets.UTF_8))
+                    }
+                    ui { if (alive) status.text = "Сессия закрыта" }
+                    return@Thread
+                } catch (t: Throwable) {
+                    last = t
+                    runCatching { session.close() }
                 }
-                ui { if (alive) status.text = "Сессия закрыта" }
-            } catch (t: Throwable) {
-                ui {
-                    status.text = "Не удалось подключиться: ${t.message}"
-                    append("\n[ошибка] ${t.message}\n")
-                }
+            }
+            ui {
+                status.text = "Не удалось подключиться: ${last?.message ?: "нет USB-сети очков"}"
+                append("\n[ошибка] ${last?.message}\n")
             }
         }.start()
     }

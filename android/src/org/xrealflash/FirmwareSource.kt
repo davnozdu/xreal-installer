@@ -38,7 +38,9 @@ object FirmwareSource {
         val candidates = names.filter { it.startsWith(PREFIX) && it.endsWith(SUFFIX) }
         if (candidates.isEmpty()) return null
         for (marker in PREFERENCE) {
-            val hit = candidates.firstOrNull { marker.isEmpty() && !it.contains("-HDR") || marker.isNotEmpty() && it.contains(marker) }
+            val hit = candidates.firstOrNull {
+                if (marker.isEmpty()) !it.contains("HDR") && !it.contains("UI") else it.contains(marker)
+            }
             if (hit != null) return hit
         }
         return candidates.sorted().first()

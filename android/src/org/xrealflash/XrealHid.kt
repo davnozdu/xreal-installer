@@ -277,8 +277,13 @@ class XrealHid(private val context: Context) {
             }
         }
         onProgress(86)
-        // The device applies, reboots and re-enumerates; this call can take ~55 s.
-        checked(CMD_WRITE_APPLY, ByteArray(0), 55_000)
+        // The device applies, reboots and re-enumerates; this call can take ~55 s. A missing
+        // answer here is normal — the glasses restart before they can reply.
+        try {
+            checked(CMD_WRITE_APPLY, ByteArray(0), 55_000)
+        } catch (e: TimeoutException) {
+            Log.i(TAG, "4630 got no reply — the glasses rebooted straight away, that is expected")
+        }
     }
 
     private fun readFully(input: java.io.InputStream, dst: ByteArray, length: Int) {

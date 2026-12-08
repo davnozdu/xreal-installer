@@ -97,13 +97,23 @@ class Installer(
             uploaded += item.file.length()
         }
 
-        // 4. install
+        // 4. install: use the xpkg from this batch, or the one already on the glasses when the
+        // update did not bring a new xpkg (otherwise a plain update always failed).
         val xpkg = downloaded.firstOrNull { it.entry.id == "xpkg" }
-            ?: throw IllegalStateException("Нет пакета xpkg — невозможно установить остальные")
-        ssh.exec("cd $INC && tar xf ${xpkg.entry.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
+        val tool = if (xpkg != null) {
+            ssh.exec("cd $INC && tar xf ${xpkg.entry.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
+            "$INC/opt/bin/xreal-pkg"
+        } else {
+            val present = ssh.exec("[ -x /usrdata/opt/bin/xreal-pkg ] && echo yes || echo no").contains("yes")
+            if (!present) throw IllegalStateException(
+                "На очках нет xreal-pkg, а в обновлении его нет — нажмите «2. Поставить приложения»",
+            )
+            log("xpkg уже стоит на очках — беру его")
+            "/usrdata/opt/bin/xreal-pkg"
+        }
         val args = downloaded.joinToString(" ") { "$INC/${it.entry.asset} ${it.sha}" }
         log("устанавливаю: ${downloaded.joinToString(", ") { it.entry.id }}")
-        ssh.exec("sh $INC/opt/bin/xreal-pkg install-file $args", timeoutMs = 900_000)
+        ssh.exec("sh $tool install-file $args", timeoutMs = 900_000)
         ssh.exec("rm -rf $INC")
 
         val reboot = ssh.exec("[ -f /usrdata/.xpkg/reboot-required ] && echo yes || echo no").contains("yes")
