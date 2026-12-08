@@ -9,6 +9,7 @@ import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ProgressBar
@@ -125,6 +126,7 @@ class MainActivity : Activity() {
                 ui {
                     identity = id
                     log("модель: ${ModelGate.modelName(id.pid)}, SoC ${id.soc}, Pilot ${id.pilot}, SKU ${id.sku}")
+                    Log.i("xrealflash", "identity pid=${id.pid} soc=${id.soc} pilot=${id.pilot} sku=${id.sku}")
                     evaluate()
                     statusView.text = "Очки прочитаны."
                 }
@@ -594,6 +596,7 @@ class MainActivity : Activity() {
     }
 
     private fun fail(prefix: String, t: Throwable) {
+        Log.e("xrealflash", "$prefix: ${t.javaClass.name}: ${t.message}", t)
         statusView.text = "$prefix: ${t.message ?: t.javaClass.simpleName}"
         log("ОШИБКА $prefix: ${t.message ?: t.javaClass.name}")
     }

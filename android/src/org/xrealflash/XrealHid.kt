@@ -13,6 +13,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.hardware.usb.UsbRequest
 import android.os.Build
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -39,13 +40,19 @@ class XrealHid(private val context: Context) {
         const val VENDOR_ID = 0x3318
         val PRODUCT_IDS = intArrayOf(ModelGate.PID_ONE_PRO, ModelGate.PID_ONE, ModelGate.PID_ONE_S)
         const val ACTION_PERMISSION = "org.xrealflash.USB_PERMISSION"
+        const val TAG = "xrealflash"
         const val CMD_SOC = 38
         const val CMD_PILOT = 4627
         const val CMD_SKU = 204
         const val CMD_WRITE_BEGIN = 4628
         const val CMD_WRITE_CHUNK = 4629
         const val CMD_WRITE_APPLY = 4630
-        private const val READ_BYTES = 2048
+        /**
+         * Exactly the HID report size (1024). The glasses answer with one full 1024-byte report;
+         * with an IN URB of 2048 the packet is not short (it equals the endpoint's max packet),
+         * so the host keeps waiting for a second packet that never comes and the transfer hangs.
+         */
+        private const val READ_BYTES = 1024
     }
 
     private val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -53,6 +60,7 @@ class XrealHid(private val context: Context) {
         Thread(runnable, "xreal-hid").apply { isDaemon = true }
     }
 
+    private var wireBytes = Frames.WIRE_BYTES
     private var connection: UsbDeviceConnection? = null
     private var intf: UsbInterface? = null
     private var outRequest: UsbRequest? = null
@@ -125,6 +133,7 @@ class XrealHid(private val context: Context) {
             opened.close()
             throw IllegalStateException("У HID-интерфейса нет пары endpoint'ов")
         }
+        Log.i(TAG, "claimed HID iface #" + target.id + ": out 0x" + "%02x".format(endpointOut.address) + " in 0x" + "%02x".format(endpointIn.address) + " maxp " + endpointOut.maxPacketSize + "/" + endpointIn.maxPacketSize)
         connection = opened
         intf = target
         outRequest = UsbRequest().also { it.initialize(opened, endpointOut) }
@@ -163,7 +172,31 @@ class XrealHid(private val context: Context) {
 
     /** One request/response round trip, exactly as `Probe.query()` does it. */
     fun query(command: Int, payload: ByteArray = ByteArray(0), timeoutMs: Int = 8_000): Frames.Reply {
-        transfer(ByteBuffer.wrap(Frames.build(command, payload)), true, timeoutMs)
+        val sizes = if (wireBytes == Frames.WIRE_BYTES) {
+            intArrayOf(Frames.WIRE_BYTES, Frames.COMPACT_BYTES)
+        } else {
+            intArrayOf(Frames.COMPACT_BYTES, Frames.WIRE_BYTES)
+        }
+        var lastError: Exception? = null
+        for ((index, size) in sizes.withIndex()) {
+            val budget = if (index == 0) minOf(timeoutMs, 3_500) else timeoutMs
+            try {
+                val reply = queryWith(command, payload, budget, size)
+                if (size != wireBytes) {
+                    Log.i(TAG, "reports of $wireBytes bytes get no answer; switched to $size")
+                    wireBytes = size
+                }
+                return reply
+            } catch (e: TimeoutException) {
+                lastError = e
+                Log.i(TAG, "command $command: no reply with $size-byte report in $budget ms")
+            }
+        }
+        throw lastError ?: TimeoutException("Очки не ответили на команду $command")
+    }
+
+    private fun queryWith(command: Int, payload: ByteArray, timeoutMs: Int, wire: Int): Frames.Reply {
+        transfer(ByteBuffer.wrap(Frames.build(command, payload, wire)), true, timeoutMs)
 
         val deadline = System.currentTimeMillis() + timeoutMs
         var ignored = 0
@@ -176,6 +209,7 @@ class XrealHid(private val context: Context) {
             val data = ByteArray(filled)
             buffer.rewind()
             buffer.get(data, 0, filled)
+            Log.i(TAG, "command $command: read $filled bytes (ignored $ignored)")
             val reply = try {
                 Frames.parse(data, command)
             } catch (e: IllegalStateException) {
@@ -211,6 +245,7 @@ class XrealHid(private val context: Context) {
             future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             runCatching { request.cancel() }
+            Log.w(TAG, "USB ${if (outgoing) "OUT" else "IN"} transfer did not complete in $timeoutMs ms")
             throw TimeoutException("USB-передача не завершилась за $timeoutMs мс")
         } catch (e: ExecutionException) {
             throw (e.cause as? Exception) ?: IllegalStateException("USB-передача сорвалась")

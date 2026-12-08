@@ -16,8 +16,11 @@ object Frames {
     /** Payload that still fits into the 512-byte frame with its 22-byte header. */
     const val MAX_PAYLOAD: Int = 490
 
-    /** Bytes on the wire: 0x00 report id + 512-byte frame (fits one 1024-byte report). */
-    const val REPORT_BYTES: Int = 513
+    /** Bytes on the wire: 0x00 report id + a full 1024-byte report (Windows reports OutputReportByteLength 1025). */
+    const val WIRE_BYTES: Int = 1025
+
+    /** What hidapi writes on macOS: report id + 512-byte frame; the HID stack pads it there. */
+    const val COMPACT_BYTES: Int = 513
 
     /**
      * Builds the output report for [command].
@@ -26,10 +29,15 @@ object Frames {
      *   0 magic, 1 CRC32 of frame[5:22+len], 5 length = 17+len (LE16), 15 command (LE16),
      *   22 payload. CRC covers the length field and everything after it.
      */
-    fun build(command: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+    fun build(
+        command: Int,
+        payload: ByteArray = ByteArray(0),
+        wireBytes: Int = WIRE_BYTES,
+    ): ByteArray {
         require(payload.size <= MAX_PAYLOAD) { "payload ${payload.size} > $MAX_PAYLOAD" }
         require(command in 0..0xffff) { "command $command does not fit LE16" }
-        val report = ByteArray(REPORT_BYTES)
+        require(wireBytes == WIRE_BYTES || wireBytes == COMPACT_BYTES) { "unsupported report size $wireBytes" }
+        val report = ByteArray(wireBytes)
         report[1] = MAGIC.toByte()
         putLe16(report, 6, 17 + payload.size)
         putLe16(report, 16, command)
