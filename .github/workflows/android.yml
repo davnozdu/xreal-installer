@@ -1,0 +1,84 @@
+name: android
+
+# APK прошивальщика для Android-телефона. Собирается только здесь: локальный Android SDK
+# не нужен. Ключ подписи постоянный (секрет DEBUG_KEYSTORE_B64), иначе свежий APK не
+# ставится поверх предыдущего.
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_COMPILE_API: 35
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle (wrapper from the repo)
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_API}" \
+            "build-tools;${ANDROID_COMPILE_API}.0.0"
+
+      - name: Signing key and local.properties
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -eu
+          mkdir -p android/ci
+          if [ -n "${DEBUG_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > android/ci/debug.keystore
+          fi
+          if [ ! -f android/ci/debug.keystore ]; then
+            echo "::error::DEBUG_KEYSTORE_B64 secret is missing; APK would get a random signature"
+            exit 1
+          fi
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew --no-daemon --parallel --max-workers=4 assembleDebug assembleRelease
+
+      - name: Collect outputs
+        run: |
+          set -euo pipefail
+          label="${GITHUB_SHA:0:7}"
+          mkdir -p out
+          cp android/build/outputs/apk/debug/*.apk "out/xreal-flasher-${label}-debug.apk"
+          cp android/build/outputs/apk/release/*.apk "out/xreal-flasher-${label}-release.apk"
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh out
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: xreal-flasher-apk
+          path: out/*
+          if-no-files-found: error

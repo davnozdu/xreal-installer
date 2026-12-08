@@ -1,0 +1,95 @@
+package org.xrealflash
+
+import java.util.zip.CRC32
+
+/**
+ * XREAL OTA HID framing.
+ *
+ * Ported 1:1 from `xreal_usb_probe.py` (`Probe.query`) of davnozdu/xreal-one-pro-russian.
+ * The glasses expose a vendor HID collection (usage_page 0xff00, report size 1024) and
+ * expect one output report per command: report id 0x00 followed by a 512-byte frame.
+ */
+object Frames {
+
+    const val MAGIC: Int = 0xfd
+
+    /** Payload that still fits into the 512-byte frame with its 22-byte header. */
+    const val MAX_PAYLOAD: Int = 490
+
+    /** Bytes on the wire: 0x00 report id + 512-byte frame (fits one 1024-byte report). */
+    const val REPORT_BYTES: Int = 513
+
+    /**
+     * Builds the output report for [command].
+     *
+     * Frame offsets (frame = report without the leading report id, so +1 on the wire):
+     *   0 magic, 1 CRC32 of frame[5:22+len], 5 length = 17+len (LE16), 15 command (LE16),
+     *   22 payload. CRC covers the length field and everything after it.
+     */
+    fun build(command: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        require(payload.size <= MAX_PAYLOAD) { "payload ${payload.size} > $MAX_PAYLOAD" }
+        require(command in 0..0xffff) { "command $command does not fit LE16" }
+        val report = ByteArray(REPORT_BYTES)
+        report[1] = MAGIC.toByte()
+        putLe16(report, 6, 17 + payload.size)
+        putLe16(report, 16, command)
+        payload.copyInto(report, 23)
+        val crc = CRC32()
+        // The CRC covers the length field and everything after it, up to the payload end.
+        crc.update(report, 6, 17 + payload.size)
+        putLe32(report, 2, crc.value)
+        return report
+    }
+
+    /**
+     * Parses one IN report. Returns null when the report belongs to another command or is
+     * malformed in a way the device is known to emit (the driver sends unrelated reports, and
+     * the PC tool counts them as `ignored_reports` instead of failing). A CRC mismatch on a
+     * report that *is* ours is a hard error.
+     */
+    fun parse(raw: ByteArray, expectedCommand: Int): Reply? {
+        var data = raw
+        var from = 0
+        if (data.size >= 2 && data[0] == 0.toByte() && data[1] == MAGIC.toByte()) {
+            from = 1
+        }
+        if (data.size - from < 23) return null
+        if (data[from].toInt() and 0xff != MAGIC) return null
+        val length = le16(data, from + 5)
+        val command = le16(data, from + 15)
+        if (command != expectedCommand) return null
+        if (length < 18 || from + 5 + length > data.size) {
+            throw IllegalStateException("bad reply length $length for command $command")
+        }
+        val crc = le32(data, from + 1)
+        val calc = CRC32()
+        calc.update(data, from + 5, length)
+        if (crc != calc.value) {
+            throw IllegalStateException("reply CRC32 mismatch for command $command")
+        }
+        val payload = data.copyOfRange(from + 23, from + 5 + length)
+        return Reply(command, data[from + 22].toInt() and 0xff, payload)
+    }
+
+    data class Reply(val command: Int, val status: Int, val payload: ByteArray) {
+        fun text(): String = payload.toString(Charsets.UTF_8).trimEnd('\u0000')
+    }
+
+    private fun putLe16(dst: ByteArray, at: Int, value: Int) {
+        dst[at] = (value and 0xff).toByte()
+        dst[at + 1] = ((value ushr 8) and 0xff).toByte()
+    }
+
+    private fun putLe32(dst: ByteArray, at: Int, value: Long) {
+        for (i in 0 until 4) dst[at + i] = ((value ushr (8 * i)) and 0xff).toByte()
+    }
+
+    fun le16(src: ByteArray, at: Int): Int =
+        (src[at].toInt() and 0xff) or ((src[at + 1].toInt() and 0xff) shl 8)
+
+    fun le32(src: ByteArray, at: Int): Long =
+        (src[at].toLong() and 0xff) or
+            ((src[at + 1].toLong() and 0xff) shl 8) or
+            ((src[at + 2].toLong() and 0xff) shl 16) or
+            ((src[at + 3].toLong() and 0xff) shl 24)
+}
