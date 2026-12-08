@@ -2,6 +2,7 @@ package org.xrealflash
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.os.Bundle
 import android.os.Handler
@@ -15,8 +16,8 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * One screen, three actions: check the glasses, fetch our firmware from the release,
- * write it. Nothing is flashed until the model gate passes and the user confirms.
+ * One screen: check the glasses, fetch our firmware from the release, write it, then install
+ * the programs over SSH — plus the terminal and the SSH settings.
  */
 class MainActivity : Activity() {
 
@@ -27,6 +28,9 @@ class MainActivity : Activity() {
     private lateinit var btnCheck: Button
     private lateinit var btnDownload: Button
     private lateinit var btnFlash: Button
+    private lateinit var btnInstall: Button
+    private lateinit var btnTerminal: Button
+    private lateinit var btnSettingsBtn: Button
 
     private lateinit var hid: XrealHid
     private val main = Handler(Looper.getMainLooper())
@@ -40,6 +44,7 @@ class MainActivity : Activity() {
     private var wake: PowerManager.WakeLock? = null
 
     @Volatile private var cancelled = false
+    @Volatile private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,17 +58,28 @@ class MainActivity : Activity() {
         btnCheck = findViewById(R.id.btnCheck)
         btnDownload = findViewById(R.id.btnDownload)
         btnFlash = findViewById(R.id.btnFlash)
+        btnInstall = findViewById(R.id.btnInstall)
+        btnTerminal = findViewById(R.id.btnTerminal)
+        btnSettingsBtn = findViewById(R.id.btnSettings)
 
         hid = XrealHid(this)
         btnCheck.setOnClickListener { checkDevice() }
         btnDownload.setOnClickListener { fetchFirmware() }
         btnFlash.setOnClickListener { confirmFlash() }
+        btnInstall.setOnClickListener { installPackages() }
+        btnTerminal.setOnClickListener { startActivity(Intent(this, TerminalActivity::class.java)) }
+        btnSettingsBtn.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
 
         if (hid.device() == null) {
             statusView.text = "Очки не найдены. Подключите их кабелем с передачей данных."
         } else {
             statusView.text = "Очки подключены. Нажмите «Проверить очки»."
         }
+        refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
         refresh()
     }
 
@@ -345,17 +361,109 @@ class MainActivity : Activity() {
         }
     }
 
+    // -------------------------------------------------------------- packages
+
+    private fun installPackages() {
+        if (!Net.hasEthernet(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Нет USB-сети очков")
+                .setMessage(
+                    "Кабель должен передавать данные, очки — быть прошиты нашей прошивкой (root-shell) и " +
+                        "успеть загрузиться. Проверить связь можно в «Терминале».",
+                )
+                .setPositiveButton("Понятно", null)
+                .show()
+            return
+        }
+        val settings = Settings(this)
+        AlertDialog.Builder(this)
+            .setTitle("Установить программы?")
+            .setMessage(
+                "Будут поставлены все программы по умолчанию с их зависимостями.\n\n" +
+                    "Очки: ${settings.user}@${settings.host}:${settings.port}, пароль " +
+                    (if (settings.isDefaultPassword) "стандартный (Xreal#Root26)" else "свой из настроек") +
+                    ".\n\nСкачивание идёт с GitHub на телефон, передача — по USB-кабелю на очки.",
+            )
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Установить") { _, _ -> runInstall(settings) }
+            .show()
+    }
+
+    private fun runInstall(settings: Settings) {
+        acquireWake()
+        setBusy(true)
+        statusView.text = "Готовлю SSH к очкам…"
+        progress.progress = 0
+        work {
+            var ssh: Ssh? = null
+            try {
+                val network = Net.ethernet(this) ?: throw IllegalStateException("Нет USB-сети очков")
+                val session = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+                ssh = session
+                ui { statusView.text = "Вход на очки…" }
+                session.connect()
+                ui { log("SSH: ${settings.user}@${settings.host}:${settings.port} — вход выполнен") }
+                val installer = Installer(session, cacheDir, { line -> ui { log(line) } }, { percent ->
+                    ui {
+                        progress.progress = percent
+                        statusView.text = "Установка программ: $percent%"
+                    }
+                })
+                val result = installer.run()
+                ui {
+                    progress.progress = 100
+                    statusView.text = if (result.rebootNeeded) {
+                        "Установлено: ${result.installed.joinToString(", ")}. Нужна перезагрузка очков."
+                    } else {
+                        "Установлено: ${result.installed.joinToString(", ")}."
+                    }
+                    log("готово: ${result.installed.joinToString(", ")}")
+                    if (result.rebootNeeded) askReboot(installer) else refresh()
+                }
+            } catch (t: Throwable) {
+                ui { fail("Установка не удалась", t) }
+            } finally {
+                ui {
+                    setBusy(false)
+                    releaseWake()
+                }
+                runCatching { ssh?.close() }
+            }
+        }
+    }
+
+    private fun askReboot(installer: Installer) {
+        AlertDialog.Builder(this)
+            .setTitle("Перезагрузить очки?")
+            .setMessage("Программы установлены. Перезагрузить сейчас, чтобы меню заработало?")
+            .setNegativeButton("Позже", null)
+            .setPositiveButton("Перезагрузить") { _, _ ->
+                work {
+                    try {
+                        installer.reboot()
+                        ui { statusView.text = "Очки перезагружаются. Меню — 4 нажатия кнопки на дужке." }
+                    } catch (t: Throwable) {
+                        ui { fail("Перезагрузка не удалась", t) }
+                    }
+                }
+            }
+            .show()
+    }
+
     // ------------------------------------------------------------------ ui
 
-    private fun setBusy(busy: Boolean) {
-        btnCheck.isEnabled = !busy
-        btnDownload.isEnabled = !busy
-        btnFlash.isEnabled = !busy && verdict?.flashable == true
+    private fun setBusy(value: Boolean) {
+        busy = value
+        btnCheck.isEnabled = !value
+        btnDownload.isEnabled = !value && (firmware == null || pkg == null)
+        btnInstall.isEnabled = !value
+        btnTerminal.isEnabled = !value
+        btnSettingsBtn.isEnabled = !value
+        btnFlash.isEnabled = !value && verdict?.flashable == true && firmware != null && hid.device() != null
     }
 
     private fun refresh() {
-        btnDownload.isEnabled = firmware == null || pkg == null
-        btnFlash.isEnabled = verdict?.flashable == true && firmware != null && hid.device() != null
+        setBusy(busy)
     }
 
     private fun fail(prefix: String, t: Throwable) {

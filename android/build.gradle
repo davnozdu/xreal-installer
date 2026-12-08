@@ -49,4 +49,6 @@ android {
 
 dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    // SSH внутрь приложения: терминал и установка программ на очки.
+    implementation 'com.jcraft:jsch:0.1.55'
 }

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#101216">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Настройки SSH"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Пароль root на очках. По умолчанию Xreal#Root26 — тот, что даёт прошивка. Если вы его сменили командой passwd, впишите новый."
+            android:textColor="#B9C2CF"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/settingsPassword"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="пароль root"
+            android:inputType="textPassword"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#5A6472" />
+
+        <EditText
+            android:id="@+id/settingsHost"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="адрес очков"
+            android:inputType="text"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#5A6472" />
+
+        <EditText
+            android:id="@+id/settingsPort"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="порт"
+            android:inputType="number"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#5A6472" />
+
+        <EditText
+            android:id="@+id/settingsUser"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="пользователь"
+            android:inputType="text"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#5A6472" />
+
+        <Button
+            android:id="@+id/settingsSave"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Сохранить" />
+
+        <Button
+            android:id="@+id/settingsReset"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Вернуть стандартный пароль" />
+
+        <TextView
+            android:id="@+id/settingsNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:fontFamily="monospace"
+            android:textColor="#7F8A99"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

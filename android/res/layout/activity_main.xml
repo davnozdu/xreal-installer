@@ -69,6 +69,27 @@
             android:enabled="false"
             android:text="Прошить очки" />
 
+        <Button
+            android:id="@+id/btnInstall"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Установить программы (SSH)" />
+
+        <Button
+            android:id="@+id/btnTerminal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Терминал очков" />
+
+        <Button
+            android:id="@+id/btnSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Настройки SSH" />
+
         <TextView
             android:id="@+id/log"
             android:layout_width="match_parent"
