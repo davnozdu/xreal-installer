@@ -24,6 +24,7 @@ class Ssh(
     private val user: String,
     private val password: String,
     private val network: Network?,
+    private val keyPath: File? = null,
 ) {
 
     private var session: Session? = null
@@ -33,10 +34,13 @@ class Ssh(
     fun connect(timeoutMs: Int = 12_000): Session {
         session?.let { if (it.isConnected) return it else it.disconnect() }
         val jsch = JSch()
+        if (keyPath != null && keyPath.exists() && keyPath.length() > 0) {
+            jsch.addIdentity(keyPath.absolutePath)
+        }
         val created = jsch.getSession(user, host, port)
         created.setPassword(password)
         created.setConfig("StrictHostKeyChecking", "no")
-        created.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+        created.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
         created.setConfig("server_host_key", "ssh-rsa,rsa-sha2-256,rsa-sha2-512,ecdsa-sha2-nistp256")
         created.setConfig(
             "kex",

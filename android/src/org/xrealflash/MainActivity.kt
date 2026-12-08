@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var btnDownload: Button
     private lateinit var btnFlash: Button
     private lateinit var btnInstall: Button
+    private lateinit var btnUpdate: Button
     private lateinit var btnTerminal: Button
     private lateinit var btnSettingsBtn: Button
 
@@ -59,14 +60,16 @@ class MainActivity : Activity() {
         btnDownload = findViewById(R.id.btnDownload)
         btnFlash = findViewById(R.id.btnFlash)
         btnInstall = findViewById(R.id.btnInstall)
+        btnUpdate = findViewById(R.id.btnUpdate)
         btnTerminal = findViewById(R.id.btnTerminal)
         btnSettingsBtn = findViewById(R.id.btnSettings)
 
         hid = XrealHid(this)
         btnCheck.setOnClickListener { checkDevice() }
         btnDownload.setOnClickListener { fetchFirmware() }
-        btnFlash.setOnClickListener { confirmFlash() }
-        btnInstall.setOnClickListener { installPackages() }
+        btnFlash.setOnClickListener { rootStep() }
+        btnInstall.setOnClickListener { startInstall(force = true) }
+        btnUpdate.setOnClickListener { startInstall(force = false) }
         btnTerminal.setOnClickListener { startActivity(Intent(this, TerminalActivity::class.java)) }
         btnSettingsBtn.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
 
@@ -157,37 +160,8 @@ class MainActivity : Activity() {
         progress.progress = 0
         work {
             try {
-                val rel = FirmwareSource.latest()
+                prepareFirmware()
                 ui {
-                    release = rel
-                    statusView.text = "Релиз ${rel.tag}: ${rel.bin.name}"
-                    log("релиз ${rel.tag}, файл ${rel.bin.name}")
-                }
-                val sha = FirmwareSource.expectedSha(rel)
-                val target = File(cacheDir, "firmware.bin")
-                if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось перезаписать файл прошивки")
-                val actual = FirmwareSource.download(rel.bin.url, target, { done, total ->
-                    ui {
-                        progress.progress = if (total > 0) (done * 100 / total).toInt() else 0
-                        statusView.text = "Скачано ${done / (1024 * 1024)} МБ из ${if (total > 0) "${total / (1024 * 1024)} МБ" else "?"}"
-                    }
-                }, { cancelled })
-                if (!actual.equals(sha, ignoreCase = true)) {
-                    target.delete()
-                    throw IllegalStateException("SHA256 файла не совпал с релизом")
-                }
-                ui {
-                    expectedSha = sha
-                    statusView.text = "Проверяю контейнер прошивки…"
-                    progress.progress = 0
-                }
-                val zip = File(cacheDir, "firmware.zip")
-                val parsed = Container.read(target, xorKeyFor(headerPilot(target)), zip)
-                ui {
-                    firmware = target
-                    pkg = parsed
-                    log("прошивка ${parsed.pilot}, файлов ${parsed.files.size}, sha256 ${parsed.sha256}")
-                    evaluate()
                     statusView.text = if (verdict?.flashable == true) {
                         "Прошивка проверена. Можно прошивать."
                     } else {
@@ -197,6 +171,42 @@ class MainActivity : Activity() {
             } catch (t: Throwable) {
                 ui { fail("Не удалось получить прошивку", t) }
             }
+        }
+    }
+
+    /** Downloads and validates the release BIN; safe to call from a worker thread. */
+    private fun prepareFirmware() {
+        if (firmware != null && pkg != null) return
+        val rel = FirmwareSource.latest()
+        ui {
+            release = rel
+            statusView.text = "Релиз ${rel.tag}: ${rel.bin.name}"
+            log("релиз ${rel.tag}, файл ${rel.bin.name}")
+        }
+        val sha = FirmwareSource.expectedSha(rel)
+        val target = File(cacheDir, "firmware.bin")
+        if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось перезаписать файл прошивки")
+        val actual = FirmwareSource.download(rel.bin.url, target, { done, total ->
+            ui {
+                progress.progress = if (total > 0) (done * 100 / total).toInt() else 0
+                statusView.text = "Скачано ${done / (1024 * 1024)} МБ из ${if (total > 0) "${total / (1024 * 1024)} МБ" else "?"}"
+            }
+        }, { cancelled })
+        if (!actual.equals(sha, ignoreCase = true)) {
+            target.delete()
+            throw IllegalStateException("SHA256 файла не совпал с релизом")
+        }
+        ui {
+            expectedSha = sha
+            statusView.text = "Проверяю контейнер прошивки…"
+            progress.progress = 0
+        }
+        val parsed = Container.read(target, xorKeyFor(headerPilot(target)), File(cacheDir, "firmware.zip"))
+        ui {
+            firmware = target
+            pkg = parsed
+            log("прошивка ${parsed.pilot}, файлов ${parsed.files.size}, sha256 ${parsed.sha256}")
+            evaluate()
         }
     }
 
@@ -235,8 +245,8 @@ class MainActivity : Activity() {
             append("Будет: Pilot ").append(pack.pilot).append('\n')
             append("Файл: ").append(release?.bin?.name ?: pack.file.name).append('\n')
             append("SHA256: ").append(pack.sha256.take(16)).append("…\n\n")
-            append("Не отключайте кабель до конца записи (5–10 минут). После записи приложение само " +
-                "проверит root по SSH и поставит все программы с их зависимостями.")
+            append("Не отключайте кабель до конца записи (5–10 минут). После записи приложение проверит " +
+                "root по SSH и поставит свой ключ — программы ставятся кнопкой «2».")
         }
         AlertDialog.Builder(this)
             .setTitle("Прошить очки?")
@@ -343,10 +353,10 @@ class MainActivity : Activity() {
                     if (id.pilot == expectedPilot) {
                         ui {
                             progress.progress = 88
-                            statusView.text = "Прошивка $expectedPilot записана. Проверяю root и ставлю программы…"
-                            log("прошивка подтверждена: $expectedPilot — перехожу к установке программ")
+                            statusView.text = "Прошивка $expectedPilot записана. Проверяю root по SSH…"
+                            log("прошивка подтверждена: $expectedPilot")
                         }
-                        installAfterFlash()
+                        finishRoot()
                         return@work
                     }
                     last = IllegalStateException("Очки ещё на Pilot ${id.pilot}, ждём $expectedPilot")
@@ -366,7 +376,9 @@ class MainActivity : Activity() {
 
     // -------------------------------------------------------------- packages
 
-    private fun installPackages() {
+    /** Button 2/3: install every program (force) or only the newer versions. */
+    private fun startInstall(force: Boolean) {
+        if (busy) return
         if (!Net.hasEthernet(this)) {
             AlertDialog.Builder(this)
                 .setTitle("Нет USB-сети очков")
@@ -378,83 +390,103 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        val settings = Settings(this)
-        AlertDialog.Builder(this)
-            .setTitle("Установить программы?")
-            .setMessage(
-                "Будут поставлены все программы по умолчанию с их зависимостями.\n\n" +
-                    "Очки: ${settings.user}@${settings.host}:${settings.port}, пароль " +
-                    (if (settings.isDefaultPassword) "стандартный (Xreal#Root26)" else "свой из настроек") +
-                    ".\n\nСкачивание идёт с GitHub на телефон, передача — по USB-кабелю на очки.",
-            )
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Установить") { _, _ -> runInstall(settings) }
-            .show()
-    }
-
-    private fun runInstall(settings: Settings) {
         acquireWake()
         setBusy(true)
-        statusView.text = "Готовлю SSH к очкам…"
         progress.progress = 0
+        statusView.text = if (force) "Ставлю программы на очки…" else "Проверяю обновления программ…"
         work {
             var ssh: Ssh? = null
             try {
-                ui { statusView.text = "Подключаюсь к очкам по SSH…" }
-                val session = connectForInstall(settings)
-                ssh = session
-                ui { log("SSH: ${settings.user}@${settings.host}:${settings.port} — вход выполнен, root подтверждён") }
-                runInstaller(session)
+                val settings = Settings(this)
+                ssh = connectForRoot(settings)
+                runInstaller(ssh, force)
             } catch (t: Throwable) {
-                ui { fail("Установка не удалась", t) }
+                ui { fail(if (force) "Установка не удалась" else "Обновление не удалось", t) }
             } finally {
+                runCatching { ssh?.close() }
                 ui {
                     setBusy(false)
                     releaseWake()
                 }
-                runCatching { ssh?.close() }
             }
         }
     }
 
     /**
-     * Right after our own flash: wait for the USB link and for root over SSH, then install
-     * every program without asking again — the flash dialog already said it would happen.
+     * Step 1: root. If the glasses already let us in as root, nothing is flashed — the app
+     * only installs its own key so the password stops mattering. Otherwise our firmware is
+     * prepared and written.
      */
-    private fun installAfterFlash() {
-        val settings = Settings(this)
+    private fun rootStep() {
+        if (busy) return
         acquireWake()
-        var ssh: Ssh? = null
-        try {
-            ui { statusView.text = "Жду сеть очков и root по SSH…" }
-            ssh = waitForRoot(settings)
-            ui {
-                statusView.text = "Root подтверждён. Ставлю программы…"
-                log("root: id -u = 0")
-            }
-            runInstaller(ssh)
-        } catch (t: Throwable) {
-            ui {
-                progress.progress = 100
-                fail("Автоустановка не началась — нажмите «Установить программы»", t)
-            }
-        } finally {
-            runCatching { ssh?.close() }
-            ui {
-                releaseWake()
-                setBusy(false)
+        setBusy(true)
+        progress.progress = 0
+        statusView.text = "Проверяю, пускают ли очки по SSH как root…"
+        work {
+            val settings = Settings(this)
+            var session: Ssh? = null
+            try {
+                if (Net.hasEthernet(this)) {
+                    session = tryConnectRoot(settings)
+                }
+                if (session != null) {
+                    ui { statusView.text = "Root уже есть — ставлю свой ключ…" }
+                    installKey(session)
+                    ui {
+                        progress.progress = 100
+                        statusView.text = "Root есть, ключ установлен: пароль больше не нужен. Дальше — «2. Поставить приложения»."
+                        log("root: id -u = 0, ключ добавлен в authorized_keys")
+                    }
+                    return@work
+                }
+                ui { statusView.text = "Root по SSH нет — нужна наша прошивка. Готовлю её…" }
+                prepareFirmware()
+                ui { showFlashDialog() }
+            } catch (t: Throwable) {
+                ui { fail("Шаг root не удался", t) }
+            } finally {
+                runCatching { session?.close() }
+                ui {
+                    setBusy(false)
+                    releaseWake()
+                }
             }
         }
     }
 
-    /** One attempt: the link must already be up, the login must be root. */
-    private fun connectForInstall(settings: Settings): Ssh {
+    /** Runs after the flash has been confirmed: SSH as root, then our key. */
+    private fun finishRoot() {
+        val settings = Settings(this)
+        var session: Ssh? = null
+        try {
+            ui { statusView.text = "Прошивка с root записана. Жду SSH и проверяю root…" }
+            session = waitForRoot(settings)
+            installKey(session)
+            ui {
+                progress.progress = 100
+                statusView.text = "Готово: прошивка с root, ключ установлен. Дальше — «2. Поставить приложения»."
+                log("root подтверждён, ключ в authorized_keys")
+            }
+        } catch (t: Throwable) {
+            ui {
+                progress.progress = 100
+                fail("Root не подтвердился — нажмите «1. Прошить и поставить root» ещё раз", t)
+            }
+        } finally {
+            runCatching { session?.close() }
+        }
+    }
+
+    /** One attempt: link must be up, login must be root. Key first, password as fallback. */
+    private fun connectForRoot(settings: Settings): Ssh {
         val network = Net.ethernet(this) ?: throw IllegalStateException("Нет USB-сети очков")
-        val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+        val key = runCatching { RootKey.ensure(this) }.getOrNull()
+        val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network, key?.privateFile)
         try {
             ssh.connect()
             val uid = ssh.exec("id -u").trim()
-            if (uid != "0") throw IllegalStateException("SSH отвечает, но uid=$uid — нужен root (прошивка root-shell)")
+            if (uid != "0") throw IllegalStateException("SSH отвечает, но uid=$uid — нужен root (шаг «1. Прошить и поставить root»)")
         } catch (t: Throwable) {
             runCatching { ssh.close() }
             throw t
@@ -462,17 +494,21 @@ class MainActivity : Activity() {
         return ssh
     }
 
+    /** Same, but silence instead of an error when the glasses are not rooted yet. */
+    private fun tryConnectRoot(settings: Settings): Ssh? = runCatching { connectForRoot(settings) }.getOrNull()
+
     /**
      * After a flash the glasses need up to a minute to boot and bring the ethernet function
      * back; the login is retried until the shell answers as root.
      */
     private fun waitForRoot(settings: Settings): Ssh {
         val deadline = System.currentTimeMillis() + 300_000
+        val key = runCatching { RootKey.ensure(this) }.getOrNull()
         var last: Throwable? = null
         while (System.currentTimeMillis() < deadline) {
             val network = Net.ethernet(this)
             if (network != null) {
-                val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+                val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network, key?.privateFile)
                 try {
                     ssh.connect(8_000)
                     val uid = ssh.exec("id -u").trim()
@@ -491,23 +527,51 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun runInstaller(session: Ssh) {
-        val installer = Installer(session, cacheDir, { line -> ui { log(line) } }, { percent ->
-            ui {
-                progress.progress = percent
-                statusView.text = "Установка программ: $percent%"
-            }
-        })
+    /** Writes our public key into both authorized_keys files and proves a key-only login works. */
+    private fun installKey(session: Ssh) {
+        val material = RootKey.ensure(this)
+        RootKey.install(session, material)
+        val settings = Settings(this)
+        val network = Net.ethernet(this)
+        val check = Ssh(settings.host, settings.port, settings.user, "", network, material.privateFile)
+        try {
+            check.connect(8_000)
+            val uid = check.exec("id -u").trim()
+            if (uid != "0") throw IllegalStateException("Ключ не принят: uid=$uid")
+        } finally {
+            runCatching { check.close() }
+        }
+    }
+
+    private fun runInstaller(session: Ssh, force: Boolean) {
+        val installer = Installer(
+            session,
+            cacheDir,
+            { line -> ui { log(line) } },
+            { percent ->
+                ui {
+                    progress.progress = percent
+                    statusView.text = "Программы: $percent%"
+                }
+            },
+            force,
+        )
         val result = installer.run()
         ui {
             progress.progress = 100
-            statusView.text = "Установлено: ${result.installed.joinToString(", ")}."
-            log("готово: ${result.installed.joinToString(", ")}")
+            val names = result.installed.joinToString(", ")
+            statusView.text = when {
+                result.installed.isEmpty() -> "Всё актуально: обновлять нечего."
+                result.rebootNeeded -> "Поставлено: $names. Очки перезагружаются — меню по 4 нажатиям кнопки на дужке."
+                else -> "Поставлено: $names."
+            }
+            log("итог: поставлено ${result.installed.size}, пропущено ${result.skipped.size}")
         }
-        if (result.rebootNeeded) {
-            installer.reboot()
-            ui { statusView.text = "Установлено: ${result.installed.joinToString(", ")}. Очки перезагружаются — меню по 4 нажатиям кнопки на дужке." }
-        }
+        if (result.rebootNeeded) installer.reboot()
+    }
+
+    private fun showFlashDialog() {
+        confirmFlash()
     }
 
     // ------------------------------------------------------------------ ui
@@ -517,9 +581,10 @@ class MainActivity : Activity() {
         btnCheck.isEnabled = !value
         btnDownload.isEnabled = !value && (firmware == null || pkg == null)
         btnInstall.isEnabled = !value
+        btnUpdate.isEnabled = !value
         btnTerminal.isEnabled = !value
         btnSettingsBtn.isEnabled = !value
-        btnFlash.isEnabled = !value && verdict?.flashable == true && firmware != null && hid.device() != null
+        btnFlash.isEnabled = !value
     }
 
     private fun refresh() {

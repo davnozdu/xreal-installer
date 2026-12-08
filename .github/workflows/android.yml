@@ -47,20 +47,8 @@ jobs:
             "platforms;android-${ANDROID_COMPILE_API}" \
             "build-tools;${ANDROID_COMPILE_API}.0.0"
 
-      - name: Signing key and local.properties
-        env:
-          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
-        run: |
-          set -eu
-          mkdir -p android/ci
-          if [ -n "${DEBUG_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > android/ci/debug.keystore
-          fi
-          if [ ! -f android/ci/debug.keystore ]; then
-            echo "::error::DEBUG_KEYSTORE_B64 secret is missing; APK would get a random signature"
-            exit 1
-          fi
-          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+      - name: local.properties
+        run: echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
 
       - name: Build APK
         working-directory: android

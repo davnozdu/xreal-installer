@@ -66,15 +66,21 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:enabled="false"
-            android:text="Прошить очки" />
+            android:text="1. Прошить и поставить root" />
 
         <Button
             android:id="@+id/btnInstall"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Установить программы (SSH)" />
+            android:text="2. Поставить приложения" />
+
+        <Button
+            android:id="@+id/btnUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="3. Обновить приложения" />
 
         <Button
             android:id="@+id/btnTerminal"

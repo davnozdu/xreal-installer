@@ -2,4 +2,3 @@
 android/build/
 android/.gradle/
 android/local.properties
-android/ci/debug.keystore

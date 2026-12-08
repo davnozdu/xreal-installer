@@ -3,20 +3,25 @@ package org.xrealflash
 import java.io.File
 
 /**
- * Installs the on-glasses programs over SSH — the same steps `pc/xreal-install.sh` performs,
- * with the phone doing the downloading (the glasses have no internet on their own):
+ * Installs and updates the on-glasses programs over SSH — the same steps
+ * `pc/xreal-install.sh` performs, with the phone doing the downloading (the glasses have no
+ * internet on their own):
  *
  *   1. catalogue -> packages to install (dependencies first, `xpkg` always)
- *   2. per package: latest release tag, archive + SHA256SUMS.txt, sha256 check
- *   3. upload everything to /usrdata/.xpkg/incoming, unpack `opt/bin/xreal-pkg` from the xpkg archive
- *   4. `sh …/xreal-pkg install-file <archive> <sha> …` (it copies, keeps conffiles, runs postinst)
- *   5. reboot if a package asked for it
+ *   2. versions already on the glasses are read from the ".version" files under
+ *      /usrdata/opt/var/pkg; with [force] = false only packages whose release tag differs
+ *      are touched
+ *   3. per package: latest release tag, archive + SHA256SUMS.txt, sha256 check
+ *   4. upload to /usrdata/.xpkg/incoming, unpack `opt/bin/xreal-pkg` from the xpkg archive
+ *   5. `sh …/xreal-pkg install-file <archive> <sha> …` (it copies, keeps conffiles, runs postinst)
+ *   6. reboot when a package asked for it
  */
 class Installer(
     private val ssh: Ssh,
     private val cacheDir: File,
     private val log: (String) -> Unit,
     private val progress: (Int) -> Unit,
+    private val force: Boolean = false,
 ) {
 
     companion object {
@@ -24,27 +29,48 @@ class Installer(
         private const val MIN_FREE_MB = 120
     }
 
-    data class Result(val installed: List<String>, val rebootNeeded: Boolean)
+    data class Result(val installed: List<String>, val skipped: List<String>, val rebootNeeded: Boolean)
+
+    private data class Downloaded(val entry: Packages.Entry, val tag: String, val file: File, val sha: String)
 
     fun run(): Result {
         val catalog = Packages.download()
         if (catalog.isEmpty()) throw IllegalStateException("Каталог пакетов пуст")
         val order = Packages.order(catalog)
-        log("пакетов к установке: ${order.size} (${order.joinToString(", ") { it.id }})")
+        log("в каталоге ${order.size}: ${order.joinToString(", ") { it.id }}")
+
+        val installed = installedVersions()
+        log("на очках: ${if (installed.isEmpty()) "ничего" else installed.entries.joinToString(", ") { "${it.key} ${it.value}" }}")
+
+        // 1. what is actually newer
+        val tags = LinkedHashMap<String, String>()
+        val skipped = ArrayList<String>()
+        for (entry in order) {
+            val tag = Packages.latestTag(entry.repo) ?: throw IllegalStateException("У ${entry.repo} нет релизов")
+            if (!force && installed[entry.id] == tag) {
+                skipped += entry.id
+                continue
+            }
+            tags[entry.id] = tag
+        }
+        if (tags.isEmpty()) {
+            log("всё актуально, ставить нечего")
+            progress(100)
+            return Result(emptyList(), skipped, false)
+        }
+        log("к установке: ${tags.keys.joinToString(", ")}")
 
         val free = freeMegabytes()
-        if (free in 0 until MIN_FREE_MB) throw IllegalStateException("На очках мало места: $free МБ свободно, нужно ~$MIN_FREE_MB МБ")
+        if (free in 0 until MIN_FREE_MB) {
+            throw IllegalStateException("На очках мало места: $free МБ свободно, нужно ~$MIN_FREE_MB МБ")
+        }
 
-        val installed = ArrayList<String>(order.size)
-        val downloaded = ArrayList<Triple<Packages.Entry, String, Downloaded>>(order.size)
-
-        // 1. download + verify
+        // 2. download + verify
+        val downloaded = ArrayList<Downloaded>(tags.size)
         for ((index, entry) in order.withIndex()) {
-            val tag = Packages.latestTag(entry.repo)
-                ?: throw IllegalStateException("У ${entry.repo} нет релизов")
+            val tag = tags[entry.id] ?: continue
             val sums = Packages.sums(entry.repo, tag)
-            val expected = sums[entry.asset]
-                ?: throw IllegalStateException("В ${entry.repo} $tag нет ${entry.asset}")
+            val expected = sums[entry.asset] ?: throw IllegalStateException("В ${entry.repo} $tag нет ${entry.asset}")
             val target = File(cacheDir, entry.asset)
             log("${entry.id} $tag — качаю")
             val actual = Packages.download(entry, tag, target) { done, total ->
@@ -55,34 +81,34 @@ class Installer(
                 target.delete()
                 throw IllegalStateException("${entry.id}: sha256 не совпал с релизом $tag")
             }
-            downloaded += Triple(entry, tag, Downloaded(target, expected))
+            downloaded += Downloaded(entry, tag, target, expected)
         }
+        if (downloaded.isEmpty()) throw IllegalStateException("Нечего ставить")
 
-        // 2. upload
+        // 3. upload
         ssh.exec("mkdir -p $INC && rm -f $INC/*.tar.gz")
         var uploaded = 0L
-        val totalBytes = downloaded.sumOf { it.third.file.length() }
-        for ((entry, _, file) in downloaded) {
-            log("передаю ${entry.asset} (${file.file.length() / (1024 * 1024)} МБ)")
-            ssh.push(file.file, "$INC/${entry.asset}") { done ->
-                progress((85 + (uploaded + done) * 10 / maxOf(1, totalBytes)).toInt())
+        val totalBytes = downloaded.sumOf { it.file.length() }
+        for (item in downloaded) {
+            log("передаю ${item.entry.asset} (${item.file.length() / (1024 * 1024)} МБ)")
+            ssh.push(item.file, "$INC/${item.entry.asset}") { done ->
+                progress((80 + (uploaded + done) * 12 / maxOf(1, totalBytes)).toInt())
             }
-            uploaded += file.file.length()
+            uploaded += item.file.length()
         }
 
-        // 3. install
-        val xpkg = downloaded.firstOrNull { it.first.id == "xpkg" }
-            ?: throw IllegalStateException("В каталоге нет пакета xpkg")
-        ssh.exec("cd $INC && tar xf ${xpkg.first.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
-        val args = downloaded.joinToString(" ") { "$INC/${it.first.asset} ${it.third.sha}" }
-        log("устанавливаю: ${downloaded.joinToString(", ") { it.first.id }}")
+        // 4. install
+        val xpkg = downloaded.firstOrNull { it.entry.id == "xpkg" }
+            ?: throw IllegalStateException("Нет пакета xpkg — невозможно установить остальные")
+        ssh.exec("cd $INC && tar xf ${xpkg.entry.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
+        val args = downloaded.joinToString(" ") { "$INC/${it.entry.asset} ${it.sha}" }
+        log("устанавливаю: ${downloaded.joinToString(", ") { it.entry.id }}")
         ssh.exec("sh $INC/opt/bin/xreal-pkg install-file $args", timeoutMs = 900_000)
-        installed += downloaded.map { it.first.id }
         ssh.exec("rm -rf $INC")
 
         val reboot = ssh.exec("[ -f /usrdata/.xpkg/reboot-required ] && echo yes || echo no").contains("yes")
         progress(100)
-        return Result(installed, reboot)
+        return Result(downloaded.map { it.entry.id }, skipped, reboot)
     }
 
     fun reboot() {
@@ -93,11 +119,22 @@ class Installer(
         )
     }
 
+    private fun installedVersions(): Map<String, String> {
+        val output = ssh.exec(
+            "cd /usrdata/opt/var/pkg 2>/dev/null && for f in *.version; do " +
+                "[ -f \"\$f\" ] && printf '%s\\t%s\\n' \"\${f%.version}\" \"\$(cat \$f)\"; done; true",
+        )
+        val map = LinkedHashMap<String, String>()
+        for (line in output.lineSequence()) {
+            val parts = line.trim().split('\t')
+            if (parts.size == 2 && parts[0].isNotEmpty()) map[parts[0]] = parts[1].trim()
+        }
+        return map
+    }
+
     private fun freeMegabytes(): Int {
         val output = ssh.exec("df -m /usrdata 2>/dev/null | tail -1")
         val parts = output.trim().split(Regex("\\s+"))
         return parts.getOrNull(3)?.toIntOrNull() ?: 0
     }
-
-    private data class Downloaded(val file: File, val sha: String)
 }
