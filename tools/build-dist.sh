@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 CURL_VER=8.23.0-1
 CURL_SHA=e20f26e5b87c1883608f286f86bdabf39d3b8556e8a8e75dfe205e14bd206199
 CACHE=${XREAL_CACHE:-$HERE/.cache}
-mkdir -p "$OUT" "$CACHE"
+mkdir -p "$OUT" "$CACHE"; OUT=$(cd "$OUT" && pwd)   # absolute: the steps below cd elsewhere
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 # static curl (aarch64, musl, OpenSSL inside) - pinned by hash
