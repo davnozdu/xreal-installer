@@ -122,6 +122,51 @@ Android. Кто хочет, ставит на NAS или компьютер са
 В каждом репозитории лежит готовый `docker-compose.yml`. Адрес сервера потом вводится в портале,
 вкладка «Очки», разделы YouTube Cloud и Torsher.
 
+## Все проекты
+
+У каждой программы свой репозиторий. **Все подробности хранятся там:** как устроена программа, настройки,
+кнопки, сборка, известные ограничения, история изменений. Кому интересно, читайте README нужного проекта.
+
+**Программы на очках** (ставит этот установщик):
+
+| Проект | Что это |
+|---|---|
+| [xreal-installer](https://github.com/davnozdu/xreal-installer) | этот установщик и менеджер пакетов `xreal-pkg` |
+| [xreal-launcher](https://github.com/davnozdu/xreal-launcher) | лаунчер, загрузка, сеть, звук, ALS, AirMouse, DP без Pilot |
+| [xreal-one-pro-player](https://github.com/davnozdu/xreal-one-pro-player) | видеоплеер MiniPlay |
+| [xreal-ffmpeg60](https://github.com/davnozdu/xreal-ffmpeg60) | FFmpeg 6.1 для плеера |
+| [xreal-dictation](https://github.com/davnozdu/xreal-dictation) | офлайн-распознавание речи |
+| [xreal-kbd](https://github.com/davnozdu/xreal-kbd) | общая экранная клавиатура (входит в программы, отдельно не ставится) |
+| [xreal-filemanager](https://github.com/davnozdu/xreal-filemanager) | файловый менеджер |
+| [xreal-plex](https://github.com/davnozdu/xreal-plex) | Plex, YouTube Cloud, Torsher |
+| [xreal-youtube-lite](https://github.com/davnozdu/xreal-youtube-lite) | YouTube Local |
+| [xreal-iptv](https://github.com/davnozdu/xreal-iptv) | IPTV |
+| [xreal-torrent](https://github.com/davnozdu/xreal-torrent) | торренты |
+| [xreal-portal](https://github.com/davnozdu/xreal-portal) | WEB-портал |
+| [xreal-tts](https://github.com/davnozdu/xreal-tts) | озвучка текста (бета) |
+
+**Прошивка:**
+[xreal-one-pro-russian](https://github.com/davnozdu/xreal-one-pro-russian) (наш форк с root и ускорениями)
+и исходный проект русификации [Skiters/xreal-one-pro-russian](https://github.com/Skiters/xreal-one-pro-russian).
+
+**Телефон и компьютер** (ставятся отдельно, по желанию):
+
+| Проект | Что это |
+|---|---|
+| [xreal-android-companion](https://github.com/davnozdu/xreal-android-companion) | XREAL Stream: видео и приложения с Android-телефона на очки |
+| [cast-cancel](https://github.com/davnozdu/cast-cancel) | модуль Magisk/KernelSU: убирает диалог «внешний дисплей» и включает USB-модем |
+| [streamtube](https://github.com/davnozdu/streamtube) | YouTube для Android-телефона с передачей видео на очки |
+| [xreal-kodi](https://github.com/davnozdu/xreal-kodi) | дополнение Kodi: фильмы и ТВ из Kodi в плеер очков |
+
+**Домашний сервер (Docker):** [xreal-youtube](https://github.com/davnozdu/xreal-youtube),
+[xreal-bridge](https://github.com/davnozdu/xreal-bridge), [xreal-cloud-android](https://github.com/davnozdu/xreal-cloud-android)
+(см. раздел выше).
+
+**Чужие проекты внутри:** [tinyasr](https://github.com/dkaraush/tinyasr) (распознавание речи, GPL-3.0),
+[Silero VAD](https://github.com/snakers4/silero-vad), [FFmpeg](https://ffmpeg.org),
+[static-curl](https://github.com/stunnel/static-curl) (curl с TLS для очков),
+[dufs](https://github.com/sigoden/dufs) (файловый сервер портала).
+
 ## Если что-то не так
 
 | Проблема | Что делать |
