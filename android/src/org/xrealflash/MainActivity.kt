@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.os.Bundle
+import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -50,6 +51,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        findViewById<View>(R.id.root).applySystemBarInsets()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         statusView = findViewById(R.id.status)

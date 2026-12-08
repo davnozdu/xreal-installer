@@ -4,7 +4,8 @@
     android:layout_height="match_parent"
     android:background="#101216"
     android:orientation="vertical"
-    android:padding="8dp">
+    android:padding="8dp"
+    android:id="@+id/root">
 
     <TextView
         android:id="@+id/terminalStatus"

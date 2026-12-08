@@ -2,6 +2,7 @@ package org.xrealflash
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -19,6 +20,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        findViewById<View>(R.id.root).applySystemBarInsets()
         actionBar?.title = "Настройки"
 
         password = findViewById(R.id.settingsPassword)

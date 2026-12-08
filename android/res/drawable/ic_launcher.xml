@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Простая иконка: тёмный квадрат и очки с мостиком; цвет — как у акцентов в приложении. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#12161C"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- левая линза -->
+    <path
+        android:fillColor="#4CC2FF"
+        android:pathData="M22,42h24a8,8 0 0 1 8,8v8a8,8 0 0 1 -8,8h-24a8,8 0 0 1 -8,-8v-8a8,8 0 0 1 8,-8z" />
+
+    <!-- правая линза -->
+    <path
+        android:fillColor="#4CC2FF"
+        android:pathData="M62,42h24a8,8 0 0 1 8,8v8a8,8 0 0 1 -8,8h-24a8,8 0 0 1 -8,-8v-8a8,8 0 0 1 8,-8z" />
+
+    <!-- мостик -->
+    <path
+        android:fillColor="#4CC2FF"
+        android:pathData="M54,48h4a2,2 0 0 1 2,2v0a2,2 0 0 1 -2,2h-4a2,2 0 0 1 -2,-2v0a2,2 0 0 1 2,-2z" />
+
+    <!-- дужки -->
+    <path
+        android:fillColor="#4CC2FF"
+        android:pathData="M12,48h6v4h-6z" />
+    <path
+        android:fillColor="#4CC2FF"
+        android:pathData="M90,48h6v4h-6z" />
+
+    <!-- вспышка прошивки под очками -->
+    <path
+        android:fillColor="#FFC24C"
+        android:pathData="M58,70h-9l-5,12h7l-3,10 12,-14h-8z" />
+</vector>

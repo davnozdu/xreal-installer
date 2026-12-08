@@ -2,6 +2,7 @@ package org.xrealflash
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ScrollView
@@ -26,6 +27,7 @@ class TerminalActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_terminal)
+        findViewById<View>(R.id.root).applySystemBarInsets()
         actionBar?.title = "Терминал очков"
 
         output = findViewById(R.id.terminalOut)
