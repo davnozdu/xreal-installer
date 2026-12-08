@@ -127,7 +127,7 @@ download_all() {   # download_all <dir> <ids...>
     d=$1; shift
     for id in "$@"; do
         repo=$(col "$id" 2)
-        if [ "$id" = xpkg ]; then cp "$TMP/xreal-xpkg.tar.gz" "$d/"; echo "xpkg	$XT" >> "$d/versions.tsv"; continue; fi
+        if [ "$id" = xpkg ]; then [ "$d" = "$TMP" ] || cp "$TMP/xreal-xpkg.tar.gz" "$d/"; echo "xpkg	$XT" >> "$d/versions.tsv"; continue; fi
         if ! t=$(latest_tag "$repo"); then info "$id: у $repo ещё нет релиза - пропускаю"; continue; fi
         echo "$id	$t" >> "$d/versions.tsv"
     done
