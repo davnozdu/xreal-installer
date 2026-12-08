@@ -5,7 +5,7 @@
 xpkg	davnozdu/xreal-installer	1	-	Менеджер пакетов	xreal-pkg, curl с TLS и этот каталог: обновления прямо с очков и из портала
 launcher	davnozdu/xreal-launcher	1	xpkg	Лаунчер и система	меню по 4 нажатиям, сеть, часы, звук, частота CPU, AirMouse, ALS-линзы, DP без Pilot, хук загрузки
 ffmpeg60	davnozdu/xreal-ffmpeg60	1	-	FFmpeg 6.1	VP9/HEVC/Opus с NEON для плеера (прошивочный 6.0 без VP9)
-player	davnozdu/xreal-one-pro-player	1	launcher,ffmpeg60	Видеоплеер	xreal_miniplay: файлы, потоки с телефона, HLS, аппаратное декодирование
+player	davnozdu/xreal-one-pro-player	1	launcher	Видеоплеер	xreal_miniplay: файлы, потоки с телефона, HLS, аппаратное декодирование
 dictation	davnozdu/xreal-dictation	1	launcher	Распознавание речи	xrealdict: офлайн-диктовка RU/EN/UK в экранной клавиатуре (модель 38 МБ)
 filemanager	davnozdu/xreal-filemanager	1	player	Файлы	файловый менеджер: локальные файлы, NFS, SMB, позиции просмотра, пульт с телефона
 plex	davnozdu/xreal-plex	1	player	Plex, YouTube Cloud, Torsher	клиент Plex и порталы YouTube (NAS) и Torsher, экранная клавиатура

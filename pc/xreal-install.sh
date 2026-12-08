@@ -135,8 +135,10 @@ download_all() {   # download_all <dir> <ids...>
 fetch_pkg() {   # fetch_pkg <dir> <id> <tag>
     repo=$(col "$2" 2); a=xreal-$2.tar.gz
     [ "$2" = xpkg ] && return 0
-    fetch "$GH/$repo/releases/download/$3/SHA256SUMS.txt" "$1/$2.sums" || die "$2: нет SHA256SUMS.txt в $repo $3"
-    fetch "$GH/$repo/releases/download/$3/$a" "$1/$a" || die "$2: не скачался $a из $repo $3"
+    if ! fetch "$GH/$repo/releases/download/$3/SHA256SUMS.txt" "$1/$2.sums" 2>/dev/null ||
+       ! fetch "$GH/$repo/releases/download/$3/$a" "$1/$a" 2>/dev/null; then
+        info "$2: в релизе $repo $3 нет $a или SHA256SUMS.txt - пропускаю"; rm -f "$1/$a"; return 1
+    fi
     w=$(sum_of "$1/$2.sums" "$a"); h=$(sha256 "$1/$a")
     [ -n "$w" ] && [ "$w" = "$h" ] || die "$2: sha256 не совпал (релиз $3)"
     info "$2 $3 - sha256 ок ($(du -h "$1/$a" | cut -f1 | tr -d ' '))"
@@ -145,7 +147,7 @@ fetch_pkg() {   # fetch_pkg <dir> <id> <tag>
 if [ "$MODE" = download ]; then
     mkdir -p "$DL_DIR"; : > "$DL_DIR/versions.tsv"
     download_all "$DL_DIR" $ORDER
-    while IFS="	" read -r id t; do fetch_pkg "$DL_DIR" "$id" "$t"; done < "$DL_DIR/versions.tsv"
+    while IFS="	" read -r id t; do fetch_pkg "$DL_DIR" "$id" "$t" || true; done < "$DL_DIR/versions.tsv"
     say "Готово: $DL_DIR"; exit 0
 fi
 
@@ -223,10 +225,12 @@ if [ -z "$NEED" ]; then say "Всё актуально, ставить нече�
 
 say "Скачиваю:$NEED"
 mkdir -p "$TMP/up"
+GOT=""
 for id in $NEED; do
     t=$(awk -F '\t' -v id="$id" '$1 == id { print $2 }' "$TMP/versions.tsv")
-    fetch_pkg "$TMP/up" "$id" "$t"
+    if [ "$id" = xpkg ] || fetch_pkg "$TMP/up" "$id" "$t"; then GOT="$GOT $id"; fi
 done
+NEED=$GOT
 cp "$TMP/xreal-xpkg.tar.gz" "$TMP/up/"
 cp "$TMP/xpkg/opt/bin/xreal-pkg" "$TMP/up/xreal-pkg"
 

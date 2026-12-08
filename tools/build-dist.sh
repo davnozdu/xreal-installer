@@ -37,6 +37,7 @@ chmod 755 "$P/opt/bin/xreal-pkg" "$P/opt/bin/xcurl"
 ( cd "$P" && tar czf "$OUT/xreal-xpkg.tar.gz" --owner=0 --group=0 pkg opt bin 2>/dev/null || tar czf "$OUT/xreal-xpkg.tar.gz" pkg opt bin )
 
 sed "s/@INSTALLER_VERSION@/$VER/" "$HERE/pc/xreal-install.sh" > "$OUT/xreal-install.sh"
+# the .ps1 keeps its UTF-8 BOM: Windows PowerShell 5.1 reads BOM-less files as ANSI
 sed "s/@INSTALLER_VERSION@/$VER/" "$HERE/pc/xreal-install.ps1" > "$OUT/xreal-install.ps1"
 chmod 755 "$OUT/xreal-install.sh"
 

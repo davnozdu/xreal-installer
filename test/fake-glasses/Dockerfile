@@ -2,7 +2,7 @@
 # busybox ash, dropbear with root/Xreal#Root26, the vendor boot hook file and
 # /usrdata with only the Pilot package - nothing of ours yet.
 FROM alpine:3.20
-RUN apk add --no-cache dropbear dropbear-scp \
+RUN apk add --no-cache dropbear openssh-client-default \
  && echo 'root:Xreal#Root26' | chpasswd \
  && mkdir -p /etc/dropbear /usr/usrdata/bin /usrdata/pilot/bin /usrdata/bin /etc/services/pilot /media_data \
  && printf '#!/bin/sh\n# vendor hook (stand-in)\n# test_mpp_vio 15 0 &\n' > /usr/usrdata/run.sh \

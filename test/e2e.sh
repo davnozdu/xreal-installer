@@ -64,7 +64,7 @@ trap 'kill $MIRROR 2>/dev/null; docker rm -f glasses >/dev/null 2>&1; rm -rf "$W
 GHURL=http://127.0.0.1:$PORT_HTTP
 
 # 2. fresh glasses
-docker build -q -t fake-glasses "$HERE/test/fake-glasses" >/dev/null
+docker build -t fake-glasses "$HERE/test/fake-glasses"
 docker rm -f glasses >/dev/null 2>&1 || true
 docker run -d --name glasses --network host fake-glasses >/dev/null
 sleep 2

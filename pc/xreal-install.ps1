@@ -1,4 +1,4 @@
-# xreal-install.ps1 - установщик и обновлятор программ для очков XREAL One Pro (Windows 10/11).
+﻿# xreal-install.ps1 - установщик и обновлятор программ для очков XREAL One Pro (Windows 10/11).
 #
 #   powershell -ExecutionPolicy Bypass -File xreal-install.ps1
 #   ... -With tts           необязательные пакеты (через запятую)
@@ -150,16 +150,17 @@ foreach ($id in $latest.Keys) { if ($need -notcontains $id) { Info "$id $($lates
 if ($need.Count -eq 0) { Say "Всё актуально, ставить нечего"; Pause-End; exit 0 }
 
 Say "Скачиваю: $($need -join ' ')"
-$up = "$Tmp/up"; New-Item -ItemType Directory $up | Out-Null
+$skip = @(); $up = "$Tmp/up"; New-Item -ItemType Directory $up | Out-Null
 Copy-Item "$Tmp/xreal-xpkg.tar.gz" $up; Copy-Item "$Tmp/xpkg/opt/bin/xreal-pkg" "$up/xreal-pkg"
 foreach ($id in $need) {
     if ($id -eq "xpkg") { continue }
     $repo = $byId[$id].Repo; $t = $latest[$id]; $a = "xreal-$id.tar.gz"
-    Fetch "$GH/$repo/releases/download/$t/SHA256SUMS.txt" "$up/$id.sums"
-    Fetch "$GH/$repo/releases/download/$t/$a" "$up/$a"
+    try { Fetch "$GH/$repo/releases/download/$t/SHA256SUMS.txt" "$up/$id.sums"; Fetch "$GH/$repo/releases/download/$t/$a" "$up/$a" }
+    catch { Info "$id`: в релизе $repo $t нет $a - пропускаю"; Remove-Item -Force "$up/$a" -ErrorAction SilentlyContinue; $skip += $id; continue }
     if ((SumOf "$up/$id.sums" $a) -ne (Sha "$up/$a")) { Die "$id`: sha256 не совпал" }
     Info "$id $t - sha256 ок"
 }
+$need = @($need | Where-Object { $skip -notcontains $_ })
 
 Say "Передаю на очки"
 $inc = "/usrdata/.xpkg/incoming"
