@@ -1,0 +1,302 @@
+#!/bin/sh
+# xreal-pkg - менеджер пакетов очков XREAL One Pro (/usrdata/opt).
+#
+#   xreal-pkg status [--tsv]          что стоит и что есть новее (без сети - по прошлой проверке)
+#   xreal-pkg check  [--tsv]          спросить у GitHub последние релизы (нужен интернет на очках)
+#   xreal-pkg update [all|ID...]      поставить обновления (all = всё установленное)
+#   xreal-pkg install ID...           поставить пакет(ы) с зависимостями из последних релизов
+#   xreal-pkg install-file FILE [SHA256]   поставить скачанный архив xreal-<id>.tar.gz
+#   xreal-pkg remove ID               удалить файлы пакета (конфиги остаются)
+#   xreal-pkg files ID                список файлов пакета
+#   xreal-pkg version                 версия xreal-pkg
+#   --bg                              (с update/install) работать в фоне, ход - в журнале
+#
+# Пакет = релиз репозитория GitHub с ассетами xreal-<id>.tar.gz и SHA256SUMS.txt.
+# Архив раскладывается относительно /usrdata; служебное лежит в pkg/:
+#   pkg/ID, pkg/VERSION, pkg/conffiles (ставятся только если файла ещё нет),
+#   pkg/postinst.sh (запускается после раскладки).
+# Файлы кладутся атомарно (копия рядом + mv), поэтому работающий бинарник не портится.
+#
+# XPKG_ROOT - префикс для тестов (по умолчанию пусто = настоящие очки).
+
+XPKG_VERSION=@XPKG_VERSION@
+ROOT=${XPKG_ROOT:-}
+U=$ROOT/usrdata
+OPT=$U/opt
+DB=$OPT/var/pkg
+WORK=$U/.xpkg
+SHARE=$OPT/share/xpkg
+MANIFEST=${XPKG_MANIFEST:-$SHARE/packages.tsv}
+CURL=${XPKG_CURL:-$OPT/bin/xcurl}
+CA=$SHARE/cacert.pem
+GH=${XPKG_GITHUB:-https://github.com}
+LOG=$OPT/var/log/xpkg.log
+TSV=0
+BG=0
+
+say() { echo "xreal-pkg: $*"; echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null; }
+die() { say "ОШИБКА: $*"; exit 1; }
+
+mkdir -p "$DB" "$WORK" "$OPT/var/log" 2>/dev/null
+
+# ---- манифест ---------------------------------------------------------------
+manifest_rows() { grep -v '^#' "$MANIFEST" 2>/dev/null | grep -v '^[[:space:]]*$'; }
+mf() {   # mf <id> <col>   1=id 2=repo 3=default 4=deps 5=name 6=desc
+    manifest_rows | awk -F '\t' -v id="$1" -v c="$2" '$1 == id { print $c; exit }'
+}
+all_ids() { manifest_rows | cut -f1; }
+installed_ids() { for i in $(all_ids); do [ -f "$DB/$i.version" ] && echo "$i"; done; }
+inst_ver() { cat "$DB/$1.version" 2>/dev/null; }
+latest_ver() { awk -F '\t' -v id="$1" '$1 == id { print $2; exit }' "$DB/latest.tsv" 2>/dev/null; }
+
+# ---- сеть -------------------------------------------------------------------
+have_curl() { [ -x "$CURL" ] || command -v "$CURL" >/dev/null 2>&1; }
+fetch() {   # fetch <url> <dest>
+    have_curl || die "нет $CURL (пакет xpkg не установлен) - обновляйте с компьютера установщиком"
+    "$CURL" -fsSL --retry 2 --connect-timeout 15 --cacert "$CA" -o "$2.part" "$1" && mv -f "$2.part" "$2"
+}
+resolve_tag() {   # resolve_tag <owner/repo> -> печатает тег последнего релиза или ничего
+    have_curl || return 1
+    u=$("$CURL" -fsS --connect-timeout 15 --cacert "$CA" -o /dev/null -w '%{redirect_url}' "$GH/$1/releases/latest" 2>/dev/null) || return 1
+    case "$u" in */releases/tag/*) echo "${u##*/releases/tag/}" ;; *) return 1 ;; esac
+}
+clock_hint() {
+    y=$(date +%Y)
+    [ "$y" -lt 2026 ] && say "часы очков: $(date) - TLS не пройдёт, пока время не синхронизировано (сеть + timesync)"
+}
+
+# ---- блокировка ---------------------------------------------------------------
+LOCK=$WORK/lock
+lock() {
+    if ! mkdir "$LOCK" 2>/dev/null; then
+        pid=$(cat "$LOCK/pid" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "уже работает (pid $pid)"; fi
+        rm -rf "$LOCK"; mkdir "$LOCK" || die "не удалось взять блокировку $LOCK"
+    fi
+    echo $$ > "$LOCK/pid"
+    trap 'rm -rf "$LOCK"' EXIT INT TERM
+}
+
+# ---- установка архива -------------------------------------------------------
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+is_conf() { [ -f "$1" ] && grep -qxF "$2" "$1"; }
+
+install_tar() {   # install_tar <file.tar.gz>
+    f=$1
+    stage=$WORK/stage.$$
+    rm -rf "$stage"; mkdir -p "$stage" || die "нет места в $WORK"
+    tar xzf "$f" -C "$stage" || { rm -rf "$stage"; die "архив повреждён: $f"; }
+    id=$(cat "$stage/pkg/ID" 2>/dev/null); ver=$(cat "$stage/pkg/VERSION" 2>/dev/null)
+    [ -n "$id" ] && [ -n "$ver" ] || { rm -rf "$stage"; die "в архиве нет pkg/ID или pkg/VERSION: $f"; }
+    old=$(inst_ver "$id")
+    conf=$stage/pkg/conffiles
+    say "$id: ставлю $ver${old:+ (было $old)}"
+
+    new=$WORK/$id.list.new
+    ( cd "$stage" && find . \( -type f -o -type l \) ) | sed 's|^\./||' | grep -v '^pkg/' | sort > "$new"
+    n=0
+    while IFS= read -r rel; do
+        dst=$U/$rel
+        if is_conf "$conf" "$rel" && { [ -e "$dst" ] || [ -L "$dst" ]; }; then
+            continue                                   # пользовательский конфиг не трогаем
+        fi
+        mkdir -p "${dst%/*}" || die "$id: не создать ${dst%/*}"
+        if [ -L "$stage/$rel" ]; then
+            rm -f "$dst" && cp -a "$stage/$rel" "$dst" || die "$id: не записать $dst"
+        else
+            cp -a "$stage/$rel" "$dst.xpkg-new" && mv -f "$dst.xpkg-new" "$dst" \
+                || { rm -f "$dst.xpkg-new"; die "$id: не записать $dst (нет места?)"; }
+        fi
+        n=$((n + 1))
+    done < "$new"
+
+    # файлы прежней версии, которых нет в новой (конфиги остаются)
+    if [ -f "$DB/$id.list" ]; then
+        while IFS= read -r rel; do
+            grep -qxF "$rel" "$new" && continue
+            is_conf "$DB/$id.conffiles" "$rel" && continue
+            rm -f "$U/$rel"
+        done < "$DB/$id.list"
+    fi
+    mv -f "$new" "$DB/$id.list"
+    if [ -f "$conf" ]; then cp -f "$conf" "$DB/$id.conffiles"; else rm -f "$DB/$id.conffiles"; fi
+    echo "$ver" > "$DB/$id.version"
+    sync
+
+    if [ -f "$stage/pkg/postinst.sh" ]; then
+        ( cd "$stage" && XPKG_ROOT="$ROOT" U="$U" OPT="$OPT" ID="$id" VERSION="$ver" OLD_VERSION="$old" \
+            WORK="$WORK" sh pkg/postinst.sh ) >> "$LOG" 2>&1 || say "$id: postinst завершился с ошибкой (см. $LOG)"
+    fi
+    rm -rf "$stage"
+    sync
+    say "$id: готово ($n файлов, версия $ver)"
+}
+
+# скачать и поставить последний (или заданный) релиз пакета
+install_remote() {   # install_remote <id> [tag]
+    id=$1; repo=$(mf "$id" 2)
+    [ -n "$repo" ] || die "неизвестный пакет $id"
+    tag=${2:-$(latest_ver "$id")}
+    [ -n "$tag" ] || tag=$(resolve_tag "$repo") || { clock_hint; die "$id: не узнать последний релиз $repo (нет интернета?)"; }
+    d=$WORK/dl; mkdir -p "$d"
+    asset=xreal-$id.tar.gz
+    say "$id: скачиваю $repo $tag"
+    fetch "$GH/$repo/releases/download/$tag/SHA256SUMS.txt" "$d/$id.sums" || { clock_hint; die "$id: нет SHA256SUMS.txt в релизе $tag"; }
+    fetch "$GH/$repo/releases/download/$tag/$asset" "$d/$asset" || die "$id: не скачался $asset"
+    want=$(awk -v a="$asset" '$2 == a || $2 == "*"a { print $1; exit }' "$d/$id.sums")
+    [ -n "$want" ] || die "$id: $asset не указан в SHA256SUMS.txt"
+    have=$(sha_of "$d/$asset")
+    [ "$want" = "$have" ] || die "$id: sha256 не совпал (ждали $want, получили $have)"
+    install_tar "$d/$asset"
+    rm -f "$d/$asset" "$d/$id.sums"
+}
+
+with_deps() {   # печатает id и его зависимости, зависимости первыми, без повторов
+    for want in "$@"; do
+        deps=$(mf "$want" 4 | tr ',' ' ')
+        [ "$deps" = "-" ] && deps=""
+        [ -n "$deps" ] && with_deps $deps
+        echo "$want"
+    done
+}
+uniq_keep() { awk '!seen[$0]++'; }
+
+after_all() {
+    [ -x "$OPT/lib/scan_apps.sh" ] && [ -z "$ROOT" ] && "$OPT/lib/scan_apps.sh" >/dev/null 2>&1
+    sync
+    if [ -f "$WORK/reboot-required" ]; then
+        say "нужна перезагрузка очков (новый хук загрузки или системные службы)"
+    fi
+}
+
+# ---- команды ----------------------------------------------------------------
+cmd_check() {
+    have_curl || die "нет $CURL - проверка с очков невозможна, используйте установщик на компьютере"
+    tmp=$DB/latest.tsv.new; : > "$tmp"; fails=0
+    for id in $(all_ids); do
+        repo=$(mf "$id" 2)
+        if t=$(resolve_tag "$repo"); then printf '%s\t%s\n' "$id" "$t" >> "$tmp"; else fails=$((fails + 1)); fi
+    done
+    if [ ! -s "$tmp" ]; then rm -f "$tmp"; clock_hint; die "GitHub недоступен (нет интернета на очках?)"; fi
+    mv -f "$tmp" "$DB/latest.tsv"; date '+%F %T' > "$DB/latest.checked"
+    [ $fails -gt 0 ] && say "у $fails пакетов релиз не найден"
+    cmd_status
+}
+
+cmd_status() {
+    checked=$(cat "$DB/latest.checked" 2>/dev/null)
+    if [ "$TSV" = 1 ]; then
+        printf '#checked\t%s\n#xpkg\t%s\n' "${checked:--}" "$XPKG_VERSION"
+        [ -f "$WORK/reboot-required" ] && printf '#reboot\t1\n'
+    else
+        echo "Проверено: ${checked:-ещё не проверялось}"
+        printf '%-14s %-18s %-18s %s\n' ПАКЕТ УСТАНОВЛЕН ПОСЛЕДНИЙ СОСТОЯНИЕ
+    fi
+    for id in $(all_ids); do
+        iv=$(inst_ver "$id"); lv=$(latest_ver "$id")
+        if [ -z "$iv" ]; then st=missing
+        elif [ -z "$lv" ]; then st=unknown
+        elif [ "$iv" = "$lv" ]; then st=ok
+        else st=update; fi
+        if [ "$TSV" = 1 ]; then
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(mf "$id" 5)" "${iv:--}" "${lv:--}" "$st" "$(mf "$id" 3)" "$(mf "$id" 6)"
+        else
+            case $st in ok) s="актуален" ;; update) s="ЕСТЬ ОБНОВЛЕНИЕ" ;; missing) s="не установлен" ;; *) s="?" ;; esac
+            printf '%-14s %-18s %-18s %s\n' "$id" "${iv:--}" "${lv:--}" "$s"
+        fi
+    done
+}
+
+cmd_update() {
+    lock
+    [ $# -eq 0 ] && set -- all
+    cmd_check >/dev/null || exit 1
+    if [ "$1" = all ]; then set -- $(installed_ids); fi
+    # xpkg первым: новый каталог может знать о новых пакетах и зависимостях
+    todo=""
+    for id in $(with_deps "$@" | uniq_keep); do
+        iv=$(inst_ver "$id"); lv=$(latest_ver "$id")
+        [ -n "$lv" ] || { say "$id: релиз не найден, пропускаю"; continue; }
+        [ "$iv" = "$lv" ] && continue
+        todo="$todo $id"
+    done
+    if [ -z "$todo" ]; then say "всё актуально"; return 0; fi
+    say "обновляю:$todo"
+    rc=0
+    for id in $todo; do ( install_remote "$id" ) || rc=1; done
+    after_all
+    [ $rc = 0 ] && say "обновление завершено" || say "обновление завершено с ошибками"
+    return $rc
+}
+
+cmd_install() {
+    lock
+    [ $# -gt 0 ] || die "укажите пакет(ы)"
+    [ -s "$DB/latest.tsv" ] || cmd_check >/dev/null || true
+    rc=0
+    for id in $(with_deps "$@" | uniq_keep); do
+        if [ -n "$(inst_ver "$id")" ] && [ "$(inst_ver "$id")" = "$(latest_ver "$id")" ]; then continue; fi
+        ( install_remote "$id" ) || rc=1
+    done
+    after_all
+    return $rc
+}
+
+cmd_install_file() {
+    lock
+    rc=0
+    while [ $# -gt 0 ]; do
+        f=$1; shift
+        case "${1:-}" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) want=$1; shift ;; *) want="" ;; esac
+        [ -f "$f" ] || die "нет файла $f"
+        if [ -n "$want" ] && [ "$want" != "$(sha_of "$f")" ]; then die "sha256 не совпал: $f"; fi
+        ( install_tar "$f" ) || rc=1
+    done
+    after_all
+    return $rc
+}
+
+cmd_remove() {
+    lock
+    id=$1; [ -f "$DB/$id.list" ] || die "$id не установлен"
+    [ "$id" = xpkg ] && die "xpkg удалять нельзя"
+    while IFS= read -r rel; do
+        is_conf "$DB/$id.conffiles" "$rel" && continue
+        rm -f "$U/$rel"
+    done < "$DB/$id.list"
+    rm -f "$DB/$id.list" "$DB/$id.version" "$DB/$id.conffiles"
+    after_all
+    say "$id удалён"
+}
+
+# ---- разбор аргументов ------------------------------------------------------
+cmd=${1:-status}; [ $# -gt 0 ] && shift
+args=""
+for a in "$@"; do
+    case "$a" in
+        --tsv) TSV=1 ;;
+        --bg) BG=1 ;;
+        *) args="$args $a" ;;
+    esac
+done
+set -- $args
+
+if [ "$BG" = 1 ]; then
+    : > "$LOG.run"
+    ( setsid "$0" "$cmd" "$@" > "$LOG.run" 2>&1 < /dev/null; echo "EXIT $?" >> "$LOG.run" ) &
+    echo "started"
+    exit 0
+fi
+
+case "$cmd" in
+    status) cmd_status ;;
+    check) cmd_check ;;
+    update|upgrade) cmd_update "$@" ;;
+    install) cmd_install "$@" ;;
+    install-file) cmd_install_file "$@" ;;
+    remove) cmd_remove "$@" ;;
+    files) cat "$DB/$1.list" 2>/dev/null || die "$1 не установлен" ;;
+    version|--version) echo "$XPKG_VERSION" ;;
+    -h|--help|help) sed -n '2,20p' "$0" ;;
+    *) die "неизвестная команда $cmd (xreal-pkg help)" ;;
+esac

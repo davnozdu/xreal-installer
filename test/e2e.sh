@@ -1,0 +1,141 @@
+#!/bin/sh
+# e2e.sh - "new glasses" test: a container that looks like a freshly rooted One Pro
+# (busybox ash + dropbear, root / Xreal#Root26, nothing installed) and a local mirror
+# of the GitHub releases. The real installers (sh and PowerShell) install everything
+# into it; then the on-glasses updater (xreal-pkg + xcurl) is exercised the way the
+# portal uses it.
+#
+#   test/e2e.sh sh      run with pc/xreal-install.sh
+#   test/e2e.sh pwsh    run with pc/xreal-install.ps1 (PowerShell 7 on Linux)
+#
+# Needs: docker, python3, curl, ssh, ssh-keygen (GitHub ubuntu-24.04-arm runner).
+set -eu
+FLAVOUR=${1:-sh}
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+W=$(mktemp -d)
+M=$W/mirror
+PORT_HTTP=8765
+PORT_SSH=2222
+VER=v0.0.0-e2e
+fail() { echo "E2E FAIL: $*"; docker logs glasses 2>&1 | tail -20; exit 1; }
+ok() { echo "E2E ok: $*"; }
+g() { docker exec glasses sh -c "$1"; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+
+# 1. build the installer dist from this checkout, with a synthetic "demo" package in the catalog
+cp -R "$HERE" "$W/src"
+printf 'demo\tdemo/demo\t1\txpkg\tДемо\tтестовый пакет e2e\n' >> "$W/src/packages.tsv"
+sh "$W/src/tools/build-dist.sh" "$VER" "$W/dist" >/dev/null
+publish() {   # publish <owner/repo> <tag> <files...>
+    r=$1; t=$2; shift 2
+    d=$M/$r/releases/download/$t; mkdir -p "$d"
+    for f in "$@"; do cp "$f" "$d/"; done
+    ( cd "$d" && for f in *; do [ "$f" = SHA256SUMS.txt ] || echo "$(sha "$f")  $f"; done > SHA256SUMS.txt )
+    echo "$t" > "$M/$r/LATEST"
+}
+publish davnozdu/xreal-installer "$VER" "$W/dist/xreal-xpkg.tar.gz" "$W/dist/xreal-install.sh" "$W/dist/xreal-install.ps1"
+
+# demo package v1 / v2: conffile kept, stale file removed, normal file replaced
+mkpkg() {   # mkpkg <ver> <out>
+    p=$W/demo-$1; rm -rf "$p"; mkdir -p "$p/pkg" "$p/opt/demo" "$p/opt/var"
+    echo demo > "$p/pkg/ID"; echo "$1" > "$p/pkg/VERSION"
+    echo "opt/var/demo.conf" > "$p/pkg/conffiles"
+    echo "a $1" > "$p/opt/demo/a.txt"; echo "conf $1" > "$p/opt/var/demo.conf"
+    [ "$1" = v1 ] && echo old > "$p/opt/demo/old.txt"
+    printf 'echo "postinst $VERSION old=$OLD_VERSION" > "$OPT/demo/postinst.log"\n' > "$p/pkg/postinst.sh"
+    ( cd "$p" && tar czf "$2" pkg opt )
+}
+mkpkg v1 "$W/xreal-demo.tar.gz"; publish demo/demo v1 "$W/xreal-demo.tar.gz"
+
+# real packages: mirror their latest public releases (those that exist)
+grep -v '^#' "$HERE/packages.tsv" | grep -v '^[[:space:]]*$' | while IFS="	" read -r id repo _; do
+    [ "$id" = xpkg ] && continue
+    u=$(curl -fsS -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest" || true)
+    case "$u" in */releases/tag/*) t=${u##*/tag/} ;; *) echo "mirror: $id has no release yet"; continue ;; esac
+    d=$W/real-$id; mkdir -p "$d"
+    if curl -fsSL -o "$d/xreal-$id.tar.gz" "https://github.com/$repo/releases/download/$t/xreal-$id.tar.gz"; then
+        publish "$repo" "$t" "$d/xreal-$id.tar.gz"; echo "mirror: $id $t"
+    else
+        echo "mirror: $id $t has no xreal-$id.tar.gz (old-style release) - skipped"
+    fi
+done
+python3 "$HERE/test/mirror.py" "$M" $PORT_HTTP & MIRROR=$!
+trap 'kill $MIRROR 2>/dev/null; docker rm -f glasses >/dev/null 2>&1; rm -rf "$W"' EXIT
+GHURL=http://127.0.0.1:$PORT_HTTP
+
+# 2. fresh glasses
+docker build -q -t fake-glasses "$HERE/test/fake-glasses" >/dev/null
+docker rm -f glasses >/dev/null 2>&1 || true
+docker run -d --name glasses --network host fake-glasses >/dev/null
+sleep 2
+
+# the first login asks for the root password: answer it through SSH_ASKPASS
+printf '#!/bin/sh\necho "Xreal#Root26"\n' > "$W/askpass"; chmod +x "$W/askpass"
+export SSH_ASKPASS="$W/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=none
+export XREAL_GITHUB=$GHURL HOME=$W/home; mkdir -p "$HOME"
+run_installer() {
+    if [ "$FLAVOUR" = pwsh ]; then
+        pwsh -NoProfile -File "$W/dist/xreal-install.ps1" -Address 127.0.0.1 -Port $PORT_SSH -NoReboot -NoPause "$@"
+    else
+        sh "$W/dist/xreal-install.sh" --host 127.0.0.1 --port $PORT_SSH --no-reboot "$@"
+    fi
+}
+
+# 3. first install onto the empty glasses
+run_installer || fail "installer exited non-zero"
+g 'test -x /usrdata/opt/bin/xreal-pkg && test -x /usrdata/opt/bin/xcurl' || fail "xpkg not installed"
+g 'grep -q "Xreal\|xreal-installer" /etc/dropbear/authorized_keys' || fail "ssh key not installed"
+g 'cat /usrdata/opt/var/pkg/demo.version' | grep -qx v1 || fail "demo v1 not recorded"
+g 'cat /usrdata/opt/demo/postinst.log' | grep -q "postinst v1 old=" || fail "postinst not run"
+g '/usrdata/opt/bin/xcurl --version' >/dev/null || fail "xcurl does not run on the glasses"
+# every mirrored real package must be recorded with its version
+for f in "$M"/*/*/LATEST; do
+    r=${f%/LATEST}; r=${r#$M/}
+    id=$(grep -v '^#' "$W/src/packages.tsv" | awk -F '\t' -v r="$r" '$2 == r { print $1; exit }')
+    [ -n "$id" ] || continue
+    t=$(cat "$f"); v=$(g "cat /usrdata/opt/var/pkg/$id.version 2>/dev/null" || true)
+    [ "$v" = "$t" ] || fail "$id: on glasses '$v', expected $t"
+    ok "$id $t installed"
+done
+if g 'test -f /usrdata/opt/var/pkg/launcher.version'; then
+    g 'grep -q "/usrdata/run.sh" /usr/usrdata/run.sh' || fail "boot hook stub missing in /usr/usrdata/run.sh"
+    g 'test -x /usrdata/run.sh && test -x /usrdata/opt/rc.unslung && test -x /usrdata/opt/bin/optctl' || fail "boot chain incomplete"
+    g 'grep -q "^pilot_autostart=1" /usrdata/xreal_launcher.conf' || fail "fresh glasses must keep Pilot (no GDC tables)"
+    g 'for f in /usrdata/run.sh /usrdata/opt/rc.unslung /usrdata/opt/init.d/S* /usrdata/opt/*.sh /usrdata/opt/bin/*.sh; do sh -n "$f" || exit 1; done' || fail "shell syntax on glasses"
+    g 'test -f /usrdata/.xpkg/reboot-required' || fail "first install must ask for a reboot"
+    ok "boot hook and launcher tree"
+fi
+
+# 4. second run: nothing to do
+out=$(run_installer 2>&1) || fail "second run failed"
+echo "$out" | grep -q "Всё актуально" || { echo "$out"; fail "second run reinstalled something"; }
+ok "idempotent re-run"
+
+# 5. user edits a config; demo v2 is released; the GLASSES update themselves (portal path)
+g 'echo "my setting" > /usrdata/opt/var/demo.conf'
+mkpkg v2 "$W/xreal-demo.tar.gz"; publish demo/demo v2 "$W/xreal-demo.tar.gz"
+g "XPKG_GITHUB=$GHURL /usrdata/opt/bin/xreal-pkg status --tsv" | grep -q "^demo	" || fail "status --tsv"
+g "XPKG_GITHUB=$GHURL /usrdata/opt/bin/xreal-pkg check --tsv" | grep -q "^demo	.*	v1	v2	update	" || fail "check did not see demo v2"
+g "XPKG_GITHUB=$GHURL /usrdata/opt/bin/xreal-pkg update --bg" | grep -q started || fail "update --bg"
+i=0; while ! g 'grep -q "^EXIT" /usrdata/opt/var/log/xpkg.log.run 2>/dev/null'; do i=$((i+1)); [ $i -lt 60 ] || fail "background update hung"; sleep 1; done
+g 'tail -3 /usrdata/opt/var/log/xpkg.log.run'
+g 'grep -q "^EXIT 0" /usrdata/opt/var/log/xpkg.log.run' || fail "background update failed"
+g 'cat /usrdata/opt/var/pkg/demo.version' | grep -qx v2 || fail "demo not updated to v2"
+g 'cat /usrdata/opt/demo/a.txt' | grep -qx "a v2" || fail "file not replaced"
+g 'test ! -e /usrdata/opt/demo/old.txt' || fail "stale file not removed"
+g 'cat /usrdata/opt/var/demo.conf' | grep -qx "my setting" || fail "user config overwritten"
+g 'cat /usrdata/opt/demo/postinst.log' | grep -q "postinst v2 old=v1" || fail "postinst of update"
+ok "on-glasses update (xcurl + TLS-less mirror), conffile kept, stale file removed"
+
+# 6. a broken download must not touch the installed version
+echo garbage > "$M/demo/demo/releases/download/v2/xreal-demo.tar.gz"
+mkdir -p "$M/demo/demo/releases/download/v3"; cp "$M/demo/demo/releases/download/v2/"* "$M/demo/demo/releases/download/v3/"; echo v3 > "$M/demo/demo/LATEST"
+g "XPKG_GITHUB=$GHURL /usrdata/opt/bin/xreal-pkg update demo" && fail "corrupt package accepted"
+g 'cat /usrdata/opt/var/pkg/demo.version' | grep -qx v2 || fail "failed update changed the version"
+ok "sha256 mismatch rejected"
+
+# 7. remove
+g '/usrdata/opt/bin/xreal-pkg remove demo' >/dev/null || fail "remove"
+g 'test ! -e /usrdata/opt/demo/a.txt && test -f /usrdata/opt/var/demo.conf' || fail "remove: files/conf"
+ok "remove keeps configs"
+echo "E2E PASSED ($FLAVOUR)"

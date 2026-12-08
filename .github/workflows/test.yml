@@ -1,0 +1,72 @@
+name: test
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'     # daily: catches a broken package release
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: sh -n (bash, dash, busybox ash)
+        run: |
+          sudo apt-get install -y -qq busybox shellcheck >/dev/null
+          for f in device/xreal-pkg device/postinst-xpkg.sh pc/xreal-install.sh pc/install-linux.sh pc/install-macos.command tools/build-dist.sh test/e2e.sh; do
+            dash -n "$f"; busybox ash -n "$f"; bash -n "$f"
+          done
+          shellcheck -S error device/xreal-pkg pc/xreal-install.sh tools/build-dist.sh
+      - name: PowerShell parse
+        shell: pwsh
+        run: |
+          $e = $null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD/pc/xreal-install.ps1", [ref]$null, [ref]$e) | Out-Null
+          if ($e.Count) { $e; exit 1 }
+
+  e2e:
+    needs: lint
+    runs-on: ubuntu-24.04-arm     # xcurl is aarch64: the fake glasses run it natively
+    strategy:
+      fail-fast: false
+      matrix:
+        flavour: [sh, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+      - name: PowerShell 7 (arm64)
+        if: matrix.flavour == 'pwsh'
+        run: |
+          command -v pwsh && exit 0
+          v=7.4.6
+          curl -fsSL -o /tmp/pwsh.tgz https://github.com/PowerShell/PowerShell/releases/download/v$v/powershell-$v-linux-arm64.tar.gz
+          sudo mkdir -p /opt/pwsh && sudo tar xzf /tmp/pwsh.tgz -C /opt/pwsh && sudo chmod +x /opt/pwsh/pwsh
+          sudo ln -sf /opt/pwsh/pwsh /usr/local/bin/pwsh
+          pwsh -v
+      - name: Fresh glasses end-to-end (${{ matrix.flavour }})
+        run: sh test/e2e.sh ${{ matrix.flavour }}
+
+  windows:
+    needs: lint
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1 parses the installer, tools are present
+        shell: powershell
+        run: |
+          $e = $null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD\pc\xreal-install.ps1", [ref]$null, [ref]$e) | Out-Null
+          if ($e.Count) { $e; exit 1 }
+          foreach ($t in "ssh","scp","tar","ssh-keygen") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { throw "missing $t" } }
+          $k = "$env:TEMP\k"; & ssh-keygen -q -t rsa -b 2048 -N '""' -f $k; if (-not (Test-Path $k)) { throw "ssh-keygen empty passphrase" }
+
+  macos:
+    needs: lint
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the dist with BSD tools and download every released package
+        run: |
+          sh tools/build-dist.sh v0.0.0-mac /tmp/dist
+          sh /tmp/dist/xreal-install.sh --no-self-update --download-only /tmp/pkgs || true
+          ls -la /tmp/pkgs || true
