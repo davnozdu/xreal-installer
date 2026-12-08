@@ -282,8 +282,11 @@ done
 set -- $args
 
 if [ "$BG" = 1 ]; then
+    # fully detached (own session, no inherited pipes): the portal's /api/exec returns at once
+    # and its 20 s timeout cannot kill the job; progress and "EXIT <code>" go to $LOG.run
     : > "$LOG.run"
-    ( setsid "$0" "$cmd" "$@" > "$LOG.run" 2>&1 < /dev/null; echo "EXIT $?" >> "$LOG.run" ) &
+    XLOG="$LOG.run" setsid sh -c '"$0" "$@" >> "$XLOG" 2>&1; echo "EXIT $?" >> "$XLOG"' \
+        "$0" "$cmd" "$@" < /dev/null > /dev/null 2>&1 &
     echo "started"
     exit 0
 fi
