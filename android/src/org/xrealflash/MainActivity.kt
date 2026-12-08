@@ -235,7 +235,8 @@ class MainActivity : Activity() {
             append("Будет: Pilot ").append(pack.pilot).append('\n')
             append("Файл: ").append(release?.bin?.name ?: pack.file.name).append('\n')
             append("SHA256: ").append(pack.sha256.take(16)).append("…\n\n")
-            append("Не отключайте кабель до конца записи (5–10 минут).")
+            append("Не отключайте кабель до конца записи (5–10 минут). После записи приложение само " +
+                "проверит root по SSH и поставит все программы с их зависимостями.")
         }
         AlertDialog.Builder(this)
             .setTitle("Прошить очки?")
@@ -341,9 +342,11 @@ class MainActivity : Activity() {
                     }
                     if (id.pilot == expectedPilot) {
                         ui {
-                            progress.progress = 100
-                            statusView.text = "Готово. Очки на прошивке $expectedPilot."
+                            progress.progress = 88
+                            statusView.text = "Прошивка $expectedPilot записана. Проверяю root и ставлю программы…"
+                            log("прошивка подтверждена: $expectedPilot — перехожу к установке программ")
                         }
+                        installAfterFlash()
                         return@work
                     }
                     last = IllegalStateException("Очки ещё на Pilot ${id.pilot}, ждём $expectedPilot")
@@ -397,29 +400,11 @@ class MainActivity : Activity() {
         work {
             var ssh: Ssh? = null
             try {
-                val network = Net.ethernet(this) ?: throw IllegalStateException("Нет USB-сети очков")
-                val session = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+                ui { statusView.text = "Подключаюсь к очкам по SSH…" }
+                val session = connectForInstall(settings)
                 ssh = session
-                ui { statusView.text = "Вход на очки…" }
-                session.connect()
-                ui { log("SSH: ${settings.user}@${settings.host}:${settings.port} — вход выполнен") }
-                val installer = Installer(session, cacheDir, { line -> ui { log(line) } }, { percent ->
-                    ui {
-                        progress.progress = percent
-                        statusView.text = "Установка программ: $percent%"
-                    }
-                })
-                val result = installer.run()
-                ui {
-                    progress.progress = 100
-                    statusView.text = if (result.rebootNeeded) {
-                        "Установлено: ${result.installed.joinToString(", ")}. Нужна перезагрузка очков."
-                    } else {
-                        "Установлено: ${result.installed.joinToString(", ")}."
-                    }
-                    log("готово: ${result.installed.joinToString(", ")}")
-                    if (result.rebootNeeded) askReboot(installer) else refresh()
-                }
+                ui { log("SSH: ${settings.user}@${settings.host}:${settings.port} — вход выполнен, root подтверждён") }
+                runInstaller(session)
             } catch (t: Throwable) {
                 ui { fail("Установка не удалась", t) }
             } finally {
@@ -432,22 +417,97 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun askReboot(installer: Installer) {
-        AlertDialog.Builder(this)
-            .setTitle("Перезагрузить очки?")
-            .setMessage("Программы установлены. Перезагрузить сейчас, чтобы меню заработало?")
-            .setNegativeButton("Позже", null)
-            .setPositiveButton("Перезагрузить") { _, _ ->
-                work {
-                    try {
-                        installer.reboot()
-                        ui { statusView.text = "Очки перезагружаются. Меню — 4 нажатия кнопки на дужке." }
-                    } catch (t: Throwable) {
-                        ui { fail("Перезагрузка не удалась", t) }
-                    }
-                }
+    /**
+     * Right after our own flash: wait for the USB link and for root over SSH, then install
+     * every program without asking again — the flash dialog already said it would happen.
+     */
+    private fun installAfterFlash() {
+        val settings = Settings(this)
+        acquireWake()
+        var ssh: Ssh? = null
+        try {
+            ui { statusView.text = "Жду сеть очков и root по SSH…" }
+            ssh = waitForRoot(settings)
+            ui {
+                statusView.text = "Root подтверждён. Ставлю программы…"
+                log("root: id -u = 0")
             }
-            .show()
+            runInstaller(ssh)
+        } catch (t: Throwable) {
+            ui {
+                progress.progress = 100
+                fail("Автоустановка не началась — нажмите «Установить программы»", t)
+            }
+        } finally {
+            runCatching { ssh?.close() }
+            ui {
+                releaseWake()
+                setBusy(false)
+            }
+        }
+    }
+
+    /** One attempt: the link must already be up, the login must be root. */
+    private fun connectForInstall(settings: Settings): Ssh {
+        val network = Net.ethernet(this) ?: throw IllegalStateException("Нет USB-сети очков")
+        val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+        try {
+            ssh.connect()
+            val uid = ssh.exec("id -u").trim()
+            if (uid != "0") throw IllegalStateException("SSH отвечает, но uid=$uid — нужен root (прошивка root-shell)")
+        } catch (t: Throwable) {
+            runCatching { ssh.close() }
+            throw t
+        }
+        return ssh
+    }
+
+    /**
+     * After a flash the glasses need up to a minute to boot and bring the ethernet function
+     * back; the login is retried until the shell answers as root.
+     */
+    private fun waitForRoot(settings: Settings): Ssh {
+        val deadline = System.currentTimeMillis() + 300_000
+        var last: Throwable? = null
+        while (System.currentTimeMillis() < deadline) {
+            val network = Net.ethernet(this)
+            if (network != null) {
+                val ssh = Ssh(settings.host, settings.port, settings.user, settings.password, network)
+                try {
+                    ssh.connect(8_000)
+                    val uid = ssh.exec("id -u").trim()
+                    if (uid == "0") return ssh
+                    last = IllegalStateException("uid=$uid вместо 0")
+                } catch (t: Throwable) {
+                    last = t
+                }
+                runCatching { ssh.close() }
+            }
+            Thread.sleep(3_000)
+        }
+        throw IllegalStateException(
+            "Очки не пустили по SSH за 5 минут: ${last?.message ?: "нет сети"}. " +
+                "Если пароль меняли на очках — впишите его в «Настройки SSH».",
+        )
+    }
+
+    private fun runInstaller(session: Ssh) {
+        val installer = Installer(session, cacheDir, { line -> ui { log(line) } }, { percent ->
+            ui {
+                progress.progress = percent
+                statusView.text = "Установка программ: $percent%"
+            }
+        })
+        val result = installer.run()
+        ui {
+            progress.progress = 100
+            statusView.text = "Установлено: ${result.installed.joinToString(", ")}."
+            log("готово: ${result.installed.joinToString(", ")}")
+        }
+        if (result.rebootNeeded) {
+            installer.reboot()
+            ui { statusView.text = "Установлено: ${result.installed.joinToString(", ")}. Очки перезагружаются — меню по 4 нажатиям кнопки на дужке." }
+        }
     }
 
     // ------------------------------------------------------------------ ui
