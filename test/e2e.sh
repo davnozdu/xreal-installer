@@ -48,8 +48,9 @@ mkpkg() {   # mkpkg <ver> <out>
 mkpkg v1 "$W/xreal-demo.tar.gz"; publish demo/demo v1 "$W/xreal-demo.tar.gz"
 
 # real packages: mirror their latest public releases (those that exist)
-grep -v '^#' "$HERE/packages.tsv" | grep -v '^[[:space:]]*$' | while IFS="	" read -r id repo _; do
+grep -v '^#' "$HERE/packages.tsv" | grep -v '^[[:space:]]*$' | while IFS="	" read -r id repo def _; do
     [ "$id" = xpkg ] && continue
+    [ "$def" = 1 ] || { echo "mirror: $id is optional (not installed by default) - skipped"; continue; }
     u=$(curl -fsS -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest" || true)
     case "$u" in */releases/tag/*) t=${u##*/tag/} ;; *) echo "mirror: $id has no release yet"; continue ;; esac
     d=$W/real-$id; mkdir -p "$d"
