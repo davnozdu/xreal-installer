@@ -19,7 +19,8 @@ GitHub-релизов** этих репозиториев, каждый файл
 | Торренты | magnet, поиск, просмотр во время загрузки |
 | WEB-портал | файлы, терминал, **настройки очков и обновления** из браузера телефона или ПК |
 | Озвучка текста (бета) | не ставится по умолчанию, только `--with tts` |
-| USB-туннель (бета) | не ставится по умолчанию, только `--with xbulk`; телефонная часть — модуль cast_cancel (root) или XREAL Stream |
+| Модули ядра | tun, cifs, zram: проверка ABI ядра перед загрузкой |
+| USB-туннель | видео, управление и интернет очков через телефон без раздачи; включается в настройках очков; телефонная часть — модуль cast_cancel (root) или XREAL Stream |
 
 Подробно о каждом пакете: [docs/PACKAGES.md](docs/PACKAGES.md). Кнопки во всех программах:
 [docs/BUTTONS.md](docs/BUTTONS.md).
@@ -161,7 +162,8 @@ Android. Кто хочет, ставит на NAS или компьютер са
 | [xreal-torrent](https://github.com/davnozdu/xreal-torrent) | торренты |
 | [xreal-portal](https://github.com/davnozdu/xreal-portal) | WEB-портал |
 | [xreal-tts](https://github.com/davnozdu/xreal-tts) | озвучка текста (бета) |
-| [xreal-xbulk](https://github.com/davnozdu/xreal-xbulk) | USB-туннель к телефону (бета) |
+| [xreal-kmods](https://github.com/davnozdu/xreal-kmods) | модули ядра |
+| [xreal-xbulk](https://github.com/davnozdu/xreal-xbulk) | USB-туннель к телефону |
 
 **Прошивка:**
 [xreal-one-pro-russian](https://github.com/davnozdu/xreal-one-pro-russian) (наш форк с root и ускорениями)

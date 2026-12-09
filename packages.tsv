@@ -4,6 +4,8 @@
 # Порядок строк = порядок установки (зависимости раньше).
 xpkg	davnozdu/xreal-installer	1	-	Менеджер пакетов	xreal-pkg, curl с TLS и этот каталог: обновления прямо с очков и из портала
 launcher	davnozdu/xreal-launcher	1	xpkg	Лаунчер и система	меню по 4 нажатиям, сеть, часы, звук, частота CPU, AirMouse, ALS-линзы, DP без Pilot, хук загрузки
+kmods	davnozdu/xreal-kmods	1	-	Модули ядра	tun, cifs (SMB через ядро), zram и др.; проверка ABI ядра перед загрузкой, защита от сбоя при старте
+xbulk	davnozdu/xreal-xbulk	1	launcher,kmods	USB-туннель	видео, управление и весь интернет очков (вкл. NFS/SMB) по одному USB-каналу к телефону; включается в настройках очков
 ffmpeg60	davnozdu/xreal-ffmpeg60	1	-	FFmpeg 6.1	VP9/HEVC/Opus с NEON для плеера (прошивочный 6.0 без VP9)
 player	davnozdu/xreal-one-pro-player	1	launcher,ffmpeg60	Видеоплеер	xreal_miniplay: файлы, потоки с телефона, HLS, аппаратное декодирование
 dictation	davnozdu/xreal-dictation	1	launcher	Распознавание речи	xrealdict: офлайн-диктовка RU/EN/UK в экранной клавиатуре (модель 38 МБ)
@@ -14,4 +16,3 @@ iptv	davnozdu/xreal-iptv	1	plex	IPTV	плейлист, EPG, избранное, 
 torrent	davnozdu/xreal-torrent	1	player	Торренты	свой BitTorrent-клиент: magnet, поиск, просмотр во время загрузки
 portal	davnozdu/xreal-portal	1	launcher	WEB-портал	файлы, терминал, настройки очков и обновления из браузера телефона или ПК
 tts	davnozdu/xreal-tts	0	launcher	Озвучка текста (бета)	офлайн-синтез русской речи Silero (модель 32 МБ)
-xbulk	davnozdu/xreal-xbulk	0	launcher	USB-туннель (бета)	видео, управление и интернет очков по одному USB-каналу к телефону; включается в настройках очков
