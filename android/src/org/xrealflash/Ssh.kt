@@ -48,6 +48,16 @@ class Ssh(
                 "diffie-hellman-group14-sha256,diffie-hellman-group14-sha1",
         )
         if (network != null) created.setSocketFactory(NetworkSocketFactory(network.socketFactory))
+        // dropbear falls back to keyboard-interactive when a key is rejected; without a
+        // UserInfo JSch dereferences null there and the caller only ever sees an NPE.
+        created.userInfo = object : com.jcraft.jsch.UserInfo {
+            override fun getPassphrase(): String? = null
+            override fun getPassword(): String = password
+            override fun promptPassword(message: String?): Boolean = true
+            override fun promptPassphrase(message: String?): Boolean = false
+            override fun promptYesNo(message: String?): Boolean = false
+            override fun showMessage(message: String?) = Unit
+        }
         created.connect(timeoutMs)
         session = created
         return created

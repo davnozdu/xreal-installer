@@ -507,6 +507,7 @@ class MainActivity : Activity() {
                 errors += "${target.label}: uid=$uid вместо 0"
             } catch (t: Throwable) {
                 errors += "${target.label}: ${t.message ?: t.javaClass.simpleName}"
+                Log.i("xrealflash", "SSH ${target.label} (${target.host}:${target.port}) не удался", t)
             }
             runCatching { ssh.close() }
         }
