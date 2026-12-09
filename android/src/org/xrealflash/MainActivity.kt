@@ -386,9 +386,9 @@ class MainActivity : Activity() {
     /** Button 2/3: install every program (force) or only the newer versions. */
     private fun startInstall(force: Boolean) {
         if (busy) return
-        if (!Net.hasEthernet(this)) {
+        if (!Net.hasEthernet(this) && !Net.tunnelOpen()) {
             AlertDialog.Builder(this)
-                .setTitle("Нет USB-сети очков")
+                .setTitle("Нет сети очков")
                 .setMessage(
                     "Кабель должен передавать данные, очки — быть прошиты нашей прошивкой (root-shell) и " +
                         "успеть загрузиться. Проверить связь можно в «Терминале».",
@@ -434,7 +434,7 @@ class MainActivity : Activity() {
             val settings = Settings(this)
             var session: Ssh? = null
             try {
-                if (Net.hasEthernet(this)) {
+                if (Net.hasEthernet(this) || Net.tunnelOpen()) {
                     session = tryConnectRoot(settings)
                 }
                 if (session != null) {
@@ -492,23 +492,25 @@ class MainActivity : Activity() {
      */
     private fun connectForRoot(settings: Settings, timeoutMs: Int = 12_000): Ssh {
         val key = runCatching { RootKey.ensure(this) }.getOrNull()
-        var last: Throwable? = null
-        for ((network, host) in Net.targets(this, settings.host)) {
-            val ssh = Ssh(host, settings.port, settings.user, settings.password, network, key?.privateFile)
+        val errors = ArrayList<String>()
+        for (target in Net.targets(this, settings.host, settings.port)) {
+            val network = target.network
+            val host = target.host
+            val ssh = Ssh(host, target.port, settings.user, settings.password, network, key?.privateFile)
             try {
                 ssh.connect(timeoutMs)
                 val uid = ssh.exec("id -u").trim()
                 if (uid == "0") {
-                    log("SSH: $host через ${if (network == null) "обычную сеть" else "USB-сеть"}")
+                    log("SSH: $host:${target.port} через ${target.label}")
                     return ssh
                 }
-                last = IllegalStateException("SSH отвечает, но uid=$uid — нужен root (шаг «1. Прошить и поставить root»)")
+                errors += "${target.label}: uid=$uid вместо 0"
             } catch (t: Throwable) {
-                last = t
+                errors += "${target.label}: ${t.message ?: t.javaClass.simpleName}"
             }
             runCatching { ssh.close() }
         }
-        throw IllegalStateException(last?.message ?: "Нет USB-сети очков")
+        throw IllegalStateException(errors.joinToString("; ").ifEmpty { "Нет сети очков" })
     }
 
     /** Same, but silence instead of an error when the glasses are not rooted yet. */
@@ -523,9 +525,9 @@ class MainActivity : Activity() {
         val key = runCatching { RootKey.ensure(this) }.getOrNull()
         var last: Throwable? = null
         while (System.currentTimeMillis() < deadline) {
-            for ((network, host) in Net.targets(this, settings.host)) {
+            for (target in Net.targets(this, settings.host, settings.port)) {
                 if (System.currentTimeMillis() > deadline) break
-                val ssh = Ssh(host, settings.port, settings.user, settings.password, network, key?.privateFile)
+                val ssh = Ssh(target.host, target.port, settings.user, settings.password, target.network, key?.privateFile)
                 try {
                     ssh.connect(8_000)
                     val uid = ssh.exec("id -u").trim()
@@ -550,12 +552,12 @@ class MainActivity : Activity() {
         RootKey.install(session, material)
         val settings = Settings(this)
         var last: Throwable? = null
-        for ((network, host) in Net.targets(this, settings.host)) {
-            val check = Ssh(host, settings.port, settings.user, "", network, material.privateFile)
+        for (target in Net.targets(this, settings.host, settings.port)) {
+            val check = Ssh(target.host, target.port, settings.user, "", target.network, material.privateFile)
             try {
                 check.connect(8_000)
                 if (check.exec("id -u").trim() == "0") return
-                last = IllegalStateException("Ключ не принят на $host")
+                last = IllegalStateException("Ключ не принят на ${target.host}")
             } catch (t: Throwable) {
                 last = t
             } finally {

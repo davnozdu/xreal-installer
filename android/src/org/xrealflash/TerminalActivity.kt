@@ -45,12 +45,14 @@ class TerminalActivity : Activity() {
 
     private fun connect() {
         val settings = Settings(this)
-        val targets = Net.targets(this, settings.host)
+        val targets = Net.targets(this, settings.host, settings.port)
         status.text = "Подключение к очкам по SSH…"
         Thread {
-            var last: Throwable? = null
-            for ((network, host) in targets) {
-                val session = Ssh(host, settings.port, settings.user, settings.password, network)
+            val errors = ArrayList<String>()
+            for (target in targets) {
+                val network = target.network
+                val host = target.host
+                val session = Ssh(host, target.port, settings.user, settings.password, network)
                 try {
                     session.connect(8_000)
                     val channel = session.openShell()
@@ -59,7 +61,7 @@ class TerminalActivity : Activity() {
                     ssh = session
                     shell = channel
                     alive = true
-                    ui { status.text = "Очки: ${settings.user}@$host — можно вводить команды" }
+                    ui { status.text = "Очки: ${settings.user}@$host:${target.port} через ${target.label} — можно вводить команды" }
                     val stream = channel.inputStream
                     val buffer = ByteArray(4096)
                     while (alive) {
@@ -70,13 +72,14 @@ class TerminalActivity : Activity() {
                     ui { if (alive) status.text = "Сессия закрыта" }
                     return@Thread
                 } catch (t: Throwable) {
-                    last = t
+                    errors += "${target.label}: ${t.message ?: t.javaClass.simpleName}"
                     runCatching { session.close() }
                 }
             }
+            val text = errors.joinToString("; ").ifEmpty { "нет сети очков" }
             ui {
-                status.text = "Не удалось подключиться: ${last?.message ?: "нет USB-сети очков"}"
-                append("\n[ошибка] ${last?.message}\n")
+                status.text = "Не удалось подключиться: $text"
+                append("\n[ошибка] $text\n")
             }
         }.start()
     }

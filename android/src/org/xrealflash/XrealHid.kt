@@ -60,7 +60,7 @@ class XrealHid(private val context: Context) {
         Thread(runnable, "xreal-hid").apply { isDaemon = true }
     }
 
-    private var wireBytes = Frames.WIRE_BYTES
+    private var wireBytes = Frames.COMPACT_BYTES
     private var connection: UsbDeviceConnection? = null
     private var intf: UsbInterface? = null
     private var outRequest: UsbRequest? = null
@@ -190,9 +190,21 @@ class XrealHid(private val context: Context) {
             } catch (e: TimeoutException) {
                 lastError = e
                 Log.i(TAG, "command $command: no reply with $size-byte report in $budget ms")
+                // A URB that never completed keeps this connection's requestWait() blocked, so
+                // the next size would be queued behind a dead transfer and time out as well.
+                // A fresh connection starts with clean pipes.
+                reopen()
             }
         }
         throw lastError ?: TimeoutException("Очки не ответили на команду $command")
+    }
+
+    /** Drops the current USB connection and opens the same device again. */
+    private fun reopen() {
+        val attached = device() ?: return
+        close()
+        runCatching { open(attached) }
+            .onFailure { Log.w(TAG, "reopen failed: ${it.message}") }
     }
 
     private fun queryWith(command: Int, payload: ByteArray, timeoutMs: Int, wire: Int): Frames.Reply {
