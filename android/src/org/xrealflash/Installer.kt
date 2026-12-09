@@ -101,7 +101,9 @@ class Installer(
         // update did not bring a new xpkg (otherwise a plain update always failed).
         val xpkg = downloaded.firstOrNull { it.entry.id == "xpkg" }
         val tool = if (xpkg != null) {
-            ssh.exec("cd $INC && tar xf ${xpkg.entry.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
+            // z is not optional: this BusyBox build does not sniff gzip and answers
+            // "invalid tar magic" to a plain `tar xf`.
+            ssh.exec("cd $INC && tar xzf ${xpkg.entry.asset} opt/bin/xreal-pkg && test -f opt/bin/xreal-pkg")
             "$INC/opt/bin/xreal-pkg"
         } else {
             val present = ssh.exec("[ -x /usrdata/opt/bin/xreal-pkg ] && echo yes || echo no").contains("yes")

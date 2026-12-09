@@ -49,6 +49,14 @@ class MainActivity : Activity() {
     @Volatile private var cancelled = false
     @Volatile private var busy = false
 
+    private companion object {
+        /** Прошивка с root по SSH: BIN и апдейтер для компьютера. */
+        const val FLASH_URL = "https://github.com/davnozdu/xreal-one-pro-russian/releases/tag/root-shell-v1"
+
+        /** Установщик программ для macOS, Linux и Windows. */
+        const val PC_URL = "https://github.com/davnozdu/xreal-installer/releases/latest"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -420,46 +428,34 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Step 1: root. If the glasses already let us in as root, nothing is flashed — the app
-     * only installs its own key so the password stops mattering. Otherwise our firmware is
-     * prepared and written.
+     * Step 1: root.
+     *
+     * Запись прошивки с телефона ещё не проверена на живых очках, поэтому кнопка только
+     * объясняет, что делать: прошивать с компьютера, а сюда возвращаться за установкой и
+     * обновлением программ. Сам код записи остаётся рядом ([confirmFlash]) и включится,
+     * когда канал будет проверен.
      */
     private fun rootStep() {
         if (busy) return
-        acquireWake()
-        setBusy(true)
-        progress.progress = 0
-        statusView.text = "Проверяю, пускают ли очки по SSH как root…"
-        work {
-            val settings = Settings(this)
-            var session: Ssh? = null
-            try {
-                if (Net.hasEthernet(this) || Net.tunnelOpen()) {
-                    session = tryConnectRoot(settings)
-                }
-                if (session != null) {
-                    ui { statusView.text = "Root уже есть — ставлю свой ключ…" }
-                    installKey(session)
-                    ui {
-                        progress.progress = 100
-                        statusView.text = "Root есть, ключ установлен: пароль больше не нужен. Дальше — «2. Поставить приложения»."
-                        log("root: id -u = 0, ключ добавлен в authorized_keys")
-                    }
-                    return@work
-                }
-                ui { statusView.text = "Root по SSH нет — нужна наша прошивка. Готовлю её…" }
-                prepareFirmware()
-                ui { showFlashDialog() }
-            } catch (t: Throwable) {
-                ui { fail("Шаг root не удался", t) }
-            } finally {
-                runCatching { session?.close() }
-                ui {
-                    setBusy(false)
-                    releaseWake()
-                }
-            }
-        }
+        AlertDialog.Builder(this)
+            .setTitle("Прошивка с телефона не проверена")
+            .setMessage(
+                "Запись прошивки с телефона ещё не проверена на живых очках — кнопка этого не делает.\n\n" +
+                    "Прошейте очки с компьютера по кабелю: страница прошивки " + FLASH_URL + "\n" +
+                    "и установщик программ " + PC_URL + "\n\n" +
+                    "После перезагрузки очки пускают по SSH как root. Здесь уже работают: чтение модели, " +
+                    "проверка прошивки, установка и обновление программ, терминал.",
+            )
+            .setPositiveButton("Открыть прошивку") { _, _ -> openUrl(FLASH_URL) }
+            .setNeutralButton("Установщик для ПК") { _, _ -> openUrl(PC_URL) }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun openUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure { fail("Не нашлось браузера", it) }
     }
 
     /** Runs after the flash has been confirmed: SSH as root, then our key. */
