@@ -14,3 +14,4 @@ iptv	davnozdu/xreal-iptv	1	plex	IPTV	плейлист, EPG, избранное, 
 torrent	davnozdu/xreal-torrent	1	player	Торренты	свой BitTorrent-клиент: magnet, поиск, просмотр во время загрузки
 portal	davnozdu/xreal-portal	1	launcher	WEB-портал	файлы, терминал, настройки очков и обновления из браузера телефона или ПК
 tts	davnozdu/xreal-tts	0	launcher	Озвучка текста (бета)	офлайн-синтез русской речи Silero (модель 32 МБ)
+xbulk	davnozdu/xreal-xbulk	0	launcher	USB-туннель (бета)	видео, управление и интернет очков по одному USB-каналу к телефону; включается в настройках очков
