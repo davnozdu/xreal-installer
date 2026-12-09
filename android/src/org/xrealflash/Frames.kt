@@ -5,9 +5,14 @@ import java.util.zip.CRC32
 /**
  * XREAL OTA HID framing.
  *
- * Ported 1:1 from `xreal_usb_probe.py` (`Probe.query`) of davnozdu/xreal-one-pro-russian.
+ * Ported from `xreal_usb_probe.py` (`Probe.query`) of davnozdu/xreal-one-pro-russian.
  * The glasses expose a vendor HID collection (usage_page 0xff00, report size 1024) and
- * expect one output report per command: report id 0x00 followed by a 512-byte frame.
+ * expect one 1024-byte output report per command, the frame at its very start.
+ *
+ * **No report-id byte on the wire.** hidapi on macOS passes the report id to the OS
+ * separately, so the glasses receive `fd …` as the first byte. Writing the `0x00` prefix
+ * through raw usbfs (what Android does) shifts the frame by one: the glasses see `00 fd …`,
+ * find no magic, and silently drop the command — the app then waits forever for a reply.
  */
 object Frames {
 
@@ -16,16 +21,16 @@ object Frames {
     /** Payload that still fits into the 512-byte frame with its 22-byte header. */
     const val MAX_PAYLOAD: Int = 490
 
-    /** Bytes on the wire: 0x00 report id + a full 1024-byte report (Windows reports OutputReportByteLength 1025). */
-    const val WIRE_BYTES: Int = 1025
+    /** A full 1024-byte report: the 512-byte frame followed by zeros. */
+    const val WIRE_BYTES: Int = 1024
 
-    /** What hidapi writes on macOS: report id + 512-byte frame; the HID stack pads it there. */
-    const val COMPACT_BYTES: Int = 513
+    /** Just the frame; the device pads it itself. Fallback only. */
+    const val COMPACT_BYTES: Int = 512
 
     /**
      * Builds the output report for [command].
      *
-     * Frame offsets (frame = report without the leading report id, so +1 on the wire):
+     * Frame offsets on the wire:
      *   0 magic, 1 CRC32 of frame[5:22+len], 5 length = 17+len (LE16), 15 command (LE16),
      *   22 payload. CRC covers the length field and everything after it.
      */
@@ -38,14 +43,14 @@ object Frames {
         require(command in 0..0xffff) { "command $command does not fit LE16" }
         require(wireBytes == WIRE_BYTES || wireBytes == COMPACT_BYTES) { "unsupported report size $wireBytes" }
         val report = ByteArray(wireBytes)
-        report[1] = MAGIC.toByte()
-        putLe16(report, 6, 17 + payload.size)
-        putLe16(report, 16, command)
-        payload.copyInto(report, 23)
+        report[0] = MAGIC.toByte()
+        putLe16(report, 5, 17 + payload.size)
+        putLe16(report, 15, command)
+        payload.copyInto(report, 22)
         val crc = CRC32()
         // The CRC covers the length field and everything after it, up to the payload end.
-        crc.update(report, 6, 17 + payload.size)
-        putLe32(report, 2, crc.value)
+        crc.update(report, 5, 17 + payload.size)
+        putLe32(report, 1, crc.value)
         return report
     }
 

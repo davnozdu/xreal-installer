@@ -60,7 +60,7 @@ class XrealHid(private val context: Context) {
         Thread(runnable, "xreal-hid").apply { isDaemon = true }
     }
 
-    private var wireBytes = Frames.COMPACT_BYTES
+    private var wireBytes = Frames.WIRE_BYTES
     private var connection: UsbDeviceConnection? = null
     private var intf: UsbInterface? = null
     private var outRequest: UsbRequest? = null
@@ -208,7 +208,10 @@ class XrealHid(private val context: Context) {
     }
 
     private fun queryWith(command: Int, payload: ByteArray, timeoutMs: Int, wire: Int): Frames.Reply {
-        transfer(ByteBuffer.wrap(Frames.build(command, payload, wire)), true, timeoutMs)
+        val frame = Frames.build(command, payload, wire)
+        val head = frame.copyOfRange(0, 8).joinToString("") { "%02x".format(it) }
+        Log.i(TAG, "command " + command + ": out " + wire + " bytes, head " + head)
+        transfer(ByteBuffer.wrap(frame), true, timeoutMs)
 
         val deadline = System.currentTimeMillis() + timeoutMs
         var ignored = 0
