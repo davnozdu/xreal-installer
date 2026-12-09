@@ -68,6 +68,23 @@ class Ssh(
 
     /** Runs one command, returns merged stdout+stderr. Throws on a non-zero exit status. */
     fun exec(command: String, timeoutMs: Int = 120_000): String {
+        val (status, output) = run(command, timeoutMs)
+        if (status != 0) {
+            throw IllegalStateException(
+                "Команда на очках завершилась с кодом $status: $command\n${output.trim()}",
+            )
+        }
+        return output
+    }
+
+    /**
+     * Runs one command and returns (exit status, merged stdout+stderr) without throwing.
+     *
+     * The terminal on the phone uses this instead of an interactive shell channel: dropbear
+     * closes a `shell` session here right after the prompt (measured from the glasses: the
+     * session count goes 2 -> 3 -> 2 within a second), while `exec` channels answer reliably.
+     */
+    fun run(command: String, timeoutMs: Int = 120_000): Pair<Int, String> {
         val current = session ?: throw IllegalStateException("Нет SSH-соединения с очками")
         val channel = current.openChannel("exec") as ChannelExec
         channel.setCommand(command)
@@ -93,14 +110,10 @@ class Ssh(
                 val n = stream.read(buffer)
                 if (n > 0) output.append(String(buffer, 0, n, Charsets.UTF_8))
             }
-            val status = channel.exitStatus
-            if (status != 0) {
-                throw IllegalStateException("Команда на очках завершилась с кодом $status: $command\n${output.toString().trim()}")
-            }
+            return channel.exitStatus to output.toString()
         } finally {
             runCatching { channel.disconnect() }
         }
-        return output.toString()
     }
 
     /** `cat > remotePath`, streaming the file; returns nothing, throws when the write fails. */

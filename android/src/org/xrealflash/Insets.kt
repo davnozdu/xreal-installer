@@ -18,3 +18,20 @@ fun View.applySystemBarInsets() {
     }
     requestApplyInsets()
 }
+
+/**
+ * Same, but the bottom padding also follows the on-screen keyboard. With targetSdk 35 the
+ * window is edge-to-edge, so `adjustResize` no longer shrinks it by itself: the keyboard
+ * simply covers the input field unless the view pads itself by the IME inset.
+ */
+fun View.applySystemBarAndImeInsets() {
+    val baseTop = paddingTop
+    val baseBottom = paddingBottom
+    setOnApplyWindowInsetsListener { view, insets ->
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        view.setPadding(view.paddingLeft, baseTop + bars.top, view.paddingRight, baseBottom + maxOf(bars.bottom, ime))
+        insets
+    }
+    requestApplyInsets()
+}

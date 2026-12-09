@@ -7,11 +7,16 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.TextView
-import com.jcraft.jsch.ChannelShell
 
 /**
- * A real shell on the glasses: `shell` channel with a PTY over the USB ethernet link, so
- * `xreal-pkg status`, logs and anything else work from the phone without a computer.
+ * Shell on the glasses from the phone.
+ *
+ * Every line is one `exec` channel, not a long-lived `shell` session: dropbear on this image
+ * closes an interactive session right after printing the prompt (the session count on the
+ * glasses goes 2 -> 3 -> 2 within a second), so a PTY terminal showed the prompt and died.
+ * Exec channels answer reliably, and the login profile's noisy `getprop` line never runs.
+ *
+ * The directory is kept between commands: a bare `cd` prefix is remembered and prepended.
  */
 class TerminalActivity : Activity() {
 
@@ -21,13 +26,14 @@ class TerminalActivity : Activity() {
     private lateinit var status: TextView
 
     private var ssh: Ssh? = null
-    private var shell: ChannelShell? = null
+    private var cwd = "/root"
+    @Volatile private var busy = false
     @Volatile private var alive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_terminal)
-        findViewById<View>(R.id.root).applySystemBarInsets()
+        findViewById<View>(R.id.root).applySystemBarAndImeInsets()
         actionBar?.title = "Терминал очков"
 
         output = findViewById(R.id.terminalOut)
@@ -50,26 +56,21 @@ class TerminalActivity : Activity() {
         Thread {
             val errors = ArrayList<String>()
             for (target in targets) {
-                val network = target.network
-                val host = target.host
-                val session = Ssh(host, target.port, settings.user, settings.password, network)
+                val session = Ssh(target.host, target.port, settings.user, settings.password, target.network)
                 try {
                     session.connect(8_000)
-                    val channel = session.openShell()
-                    channel.setPtySize(120, 40, 1200, 600)
-                    channel.connect(15_000)
-                    ssh = session
-                    shell = channel
-                    alive = true
-                    ui { status.text = "Очки: ${settings.user}@$host:${target.port} через ${target.label} — можно вводить команды" }
-                    val stream = channel.inputStream
-                    val buffer = ByteArray(4096)
-                    while (alive) {
-                        val n = stream.read(buffer)
-                        if (n < 0) break
-                        if (n > 0) append(String(buffer, 0, n, Charsets.UTF_8))
+                    val (code, out) = session.run("pwd; id -u", 15_000)
+                    if (code != 0 || out.trim().lines().lastOrNull()?.trim() != "0") {
+                        throw IllegalStateException("SSH отвечает, но root не подтверждён: ${out.trim()}")
                     }
-                    ui { if (alive) status.text = "Сессия закрыта" }
+                    cwd = out.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { "/root" }
+                    ssh = session
+                    alive = true
+                    ui {
+                        status.text = "Очки: ${settings.user}@${target.host}:${target.port} через ${target.label}" +
+                            " — введите команду"
+                        append("root@очки:$cwd # ")
+                    }
                     return@Thread
                 } catch (t: Throwable) {
                     errors += "${target.label}: ${t.message ?: t.javaClass.simpleName}"
@@ -85,25 +86,56 @@ class TerminalActivity : Activity() {
     }
 
     private fun send() {
-        val text = input.text.toString()
+        val line = input.text.toString().trim()
         input.setText("")
-        val channel = shell
-        if (channel == null) {
-            status.text = "Нет соединения"
+        val session = ssh
+        if (session == null || !alive) {
+            status.text = "Нет соединения с очками"
             return
         }
-        try {
-            val out = channel.outputStream
-            out.write((text + "\n").toByteArray())
-            out.flush()
-        } catch (t: Throwable) {
-            status.text = "Запись не удалась: ${t.message}"
-        }
+        if (line.isEmpty()) return
+        if (busy) return
+        busy = true
+        status.text = "Выполняю: $line"
+        append(line + "\n")
+        Thread {
+            try {
+                if (line == "cd" || line.startsWith("cd ")) {
+                    val target = line.removePrefix("cd").trim().ifEmpty { "/root" }
+                    val (code, out) = session.run("cd ${quote(target)} && pwd", 15_000)
+                    val dir = out.trim().lines().lastOrNull()?.trim().orEmpty()
+                    if (code == 0 && dir.startsWith("/")) {
+                        cwd = dir
+                        append("")
+                    } else {
+                        append((out.trim().ifEmpty { "cd: $target" }) + "\n")
+                    }
+                    append("\nroot@очки:$cwd # ")
+                    return@Thread
+                }
+                val (code, out) = session.run("cd ${quote(cwd)} && " + line, 120_000)
+                append(out.replace("\r\n", "\n"))
+                if (code != 0) append("[код $code]\n")
+                append("\nroot@очки:$cwd # ")
+            } catch (t: Throwable) {
+                append("[ошибка] ${t.message ?: t.javaClass.simpleName}\n")
+                if (!(session.isConnected)) {
+                    alive = false
+                    status.text = "Соединение потеряно — откройте терминал заново"
+                }
+            } finally {
+                busy = false
+                ui { status.text = "Очки подключены — введите команду" }
+            }
+        }.start()
     }
 
+    private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
     private fun append(text: String) {
+        if (text.isEmpty()) return
         ui {
-            output.append(text.replace("\r\n", "\n").replace('\r', '\n'))
+            output.append(text)
             if (output.length() > 200_000) {
                 output.text = output.text.subSequence(output.length() - 100_000, output.length())
             }
@@ -115,7 +147,6 @@ class TerminalActivity : Activity() {
 
     override fun onDestroy() {
         alive = false
-        runCatching { shell?.disconnect() }
         runCatching { ssh?.close() }
         super.onDestroy()
     }
