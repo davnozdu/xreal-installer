@@ -41,10 +41,13 @@ class Ssh(
         created.setPassword(password)
         created.setConfig("StrictHostKeyChecking", "no")
         created.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
-        created.setConfig("server_host_key", "ssh-rsa,rsa-sha2-256,rsa-sha2-512,ecdsa-sha2-nistp256")
+        // Only algorithms JSch 0.1.55 actually implements. Listing curve25519-sha256 or
+        // rsa-sha2-* makes receive_kexinit() look up a null class name and the login dies
+        // with a bare NullPointerException instead of a negotiation error.
+        created.setConfig("server_host_key", "ssh-rsa,ssh-dss")
         created.setConfig(
             "kex",
-            "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256," +
+            "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521," +
                 "diffie-hellman-group14-sha256,diffie-hellman-group14-sha1",
         )
         if (network != null) created.setSocketFactory(NetworkSocketFactory(network.socketFactory))
