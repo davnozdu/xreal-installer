@@ -1,5 +1,7 @@
 # XREAL One Pro: установщик программ
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=github&logoColor=white)](https://github.com/sponsors/davnozdu)
+
 Ставит на очки **XREAL One Pro** все наши программы одной командой с компьютера (macOS, Linux или Windows)
 и дальше обновляет их, с компьютера или прямо с очков через WEB-портал. Всё качается **только из
 GitHub-релизов** этих репозиториев, каждый файл сверяется по SHA256.
@@ -203,3 +205,13 @@ Android. Кто хочет, ставит на NAS или компьютер са
 Формат пакетов, каталог, как выпустить новую версию программы, тесты: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Лицензии: у каждого пакета своя, в его репозитории. Распознавание речи под GPL-3.0 (tinyasr).
+
+## Поддержать проект
+
+Проект делается один, в свободное время и бесплатно. Если он сэкономил вам время —
+можно отблагодарить:
+
+- **GitHub Sponsors**: https://github.com/sponsors/davnozdu — разово или ежемесячно
+- **PayPal**: https://paypal.me/davnozdu
+
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=github&logoColor=white)](https://github.com/sponsors/davnozdu)
