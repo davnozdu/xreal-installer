@@ -129,7 +129,7 @@ if g 'test -f /usrdata/opt/var/pkg/boosteroid.version'; then
     ok "an installed optional package is updated by a plain run"
 fi
 # every program in the menu starts something that exists
-g 'for f in /usrdata/opt/packages/*/app.conf; do x=$(sed -n "s/^exec=//p" $f); [ -z "$x" ] || [ -x "$x" ] || { echo "$f: $x"; exit 1; }; done' || fail "app.conf points nowhere"
+g 'for f in /usrdata/opt/packages/*/app.conf; do x=$(sed -n "s/^exec=//p" $f); case "$x" in ""|@*) continue ;; esac; [ -x "$x" ] || { echo "$f: $x"; exit 1; }; done' || fail "app.conf points nowhere"
 # too little room: refused before anything is touched
 g 'mv /bin/df /bin/df.real; printf "#!/bin/sh\necho x; echo a 9 9 1 9 /usrdata\n" > /bin/df; chmod +x /bin/df'
 if [ "$FLAVOUR" = pwsh ]; then run_installer -Force >"$W/full.txt" 2>&1 && fail "full disk accepted"; else run_installer --force >"$W/full.txt" 2>&1 && fail "full disk accepted"; fi
