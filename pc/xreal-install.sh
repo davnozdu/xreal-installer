@@ -3,6 +3,7 @@
 #
 #   ./xreal-install.sh                 поставить/обновить всё, что положено по умолчанию
 #   ./xreal-install.sh --with tts      плюс необязательные пакеты (через запятую)
+#   ./xreal-install.sh --all           вообще всё, вместе с бета-программами
 #   ./xreal-install.sh --only player,portal     только эти (с зависимостями)
 #   ./xreal-install.sh --without torrent        всё, кроме этих
 #   ./xreal-install.sh --status        показать, что стоит на очках и что новее
@@ -23,7 +24,7 @@ HOST=""
 PORT=22
 USER_=root
 KEY=${XREAL_KEY:-$HOME/.ssh/xreal_installer_rsa}
-WITH=""; ONLY=""; WITHOUT=""
+WITH=""; ONLY=""; WITHOUT=""; ALL=0
 MODE=install
 REBOOT=ask
 FORCE=0
@@ -44,13 +45,14 @@ while [ $# -gt 0 ]; do
         --with) WITH=$2; shift 2 ;;
         --only) ONLY=$2; shift 2 ;;
         --without) WITHOUT=$2; shift 2 ;;
+        --all) ALL=1; shift ;;
         --status) MODE=status; shift ;;
         --reboot) REBOOT=yes; shift ;;
         --no-reboot) REBOOT=no; shift ;;
         --force) FORCE=1; shift ;;
         --no-self-update) SELF_UPDATE=0; shift ;;
         --download-only) MODE=download; DL_DIR=$2; shift 2 ;;
-        --help) sed -n '2,18p' "$0"; exit 0 ;;
+        --help) sed -n '2,19p' "$0"; exit 0 ;;
         *) die "неизвестный параметр $1 (см. --help)" ;;
     esac
 done
@@ -63,10 +65,11 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/xreal-install.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 latest_tag() {   # latest_tag owner/repo
-    u=$(curl -fsS --connect-timeout 20 -o /dev/null -w '%{redirect_url}' "$GH/$1/releases/latest" 2>/dev/null) || return 1
+    u=$(curl -fsS --retry 2 --connect-timeout 20 --max-time 40 -o /dev/null -w '%{redirect_url}' "$GH/$1/releases/latest" 2>/dev/null) || return 1
     case "$u" in */releases/tag/*) echo "${u##*/releases/tag/}" ;; *) return 1 ;; esac
 }
-fetch() { curl -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1"; }
+# --speed-*: вставшая передача обрывается и повторяется, а не висит вечно
+fetch() { curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 30 -o "$2" "$1"; }
 sum_of() {   # sum_of <sums-file> <asset>
     awk -v a="$2" '$2 == a || $2 == "*"a { print $1; exit }' "$1"
 }
@@ -108,27 +111,33 @@ add() {
     for x in $(echo "$d" | tr ',' ' '); do add "$x"; done
     want="$want,$1"
 }
-for id in $(rows | cut -f1); do
-    if [ -n "$ONLY" ]; then inlist "$id" "$ONLY" || continue
-    else
-        def=$(col "$id" 3)
-        { [ "$def" = 1 ] || inlist "$id" "$WITH"; } || continue
-        inlist "$id" "$WITHOUT" && continue
-    fi
-    add "$id"
-done
-for id in $(echo "$ONLY,$WITH" | tr ',' ' '); do [ -n "$(col "$id" 1)" ] || die "нет такого пакета: $id"; done
-add xpkg
-# порядок установки = порядок каталога
-ORDER=""; for id in $(rows | cut -f1); do inlist "$id" "$want" && ORDER="$ORDER $id"; done
+for id in $(echo "$ONLY,$WITH,$WITHOUT" | tr ',' ' '); do [ -n "$(col "$id" 1)" ] || die "нет такого пакета: $id"; done
+select_pkgs() {   # select_pkgs <id,id,...>  - эти пакеты уже стоят на очках: их тоже обновляем
+    want=""
+    for id in $(rows | cut -f1); do
+        if [ -n "$ONLY" ]; then inlist "$id" "$ONLY" || continue
+        else
+            { [ "$ALL" = 1 ] || [ "$(col "$id" 3)" = 1 ] || inlist "$id" "$WITH" || inlist "$id" "$1"; } || continue
+            inlist "$id" "$WITHOUT" && continue
+        fi
+        add "$id"
+    done
+    add xpkg
+    # порядок установки = порядок каталога
+    ORDER=""; for id in $(rows | cut -f1); do if inlist "$id" "$want"; then ORDER="$ORDER $id"; fi; done
+}
 
 # ---- 3. скачивание и проверка ------------------------------------------------------
 download_all() {   # download_all <dir> <ids...>
     d=$1; shift
+    for id in "$@"; do   # все репозитории спрашиваем сразу
+        [ "$id" = xpkg ] || latest_tag "$(col "$id" 2)" > "$TMP/tag.$id" &
+    done
+    wait
     for id in "$@"; do
         repo=$(col "$id" 2)
         if [ "$id" = xpkg ]; then [ "$d" = "$TMP" ] || cp "$TMP/xreal-xpkg.tar.gz" "$d/"; echo "xpkg	$XT" >> "$d/versions.tsv"; continue; fi
-        if ! t=$(latest_tag "$repo"); then info "$id: у $repo ещё нет релиза - пропускаю"; continue; fi
+        t=$(cat "$TMP/tag.$id"); if [ -z "$t" ]; then info "$id: у $repo ещё нет релиза - пропускаю"; continue; fi
         echo "$id	$t" >> "$d/versions.tsv"
     done
 }
@@ -146,6 +155,7 @@ fetch_pkg() {   # fetch_pkg <dir> <id> <tag>
 
 if [ "$MODE" = download ]; then
     mkdir -p "$DL_DIR"; : > "$DL_DIR/versions.tsv"
+    select_pkgs ""
     download_all "$DL_DIR" $ORDER
     while IFS="	" read -r id t; do fetch_pkg "$DL_DIR" "$id" "$t" || true; done < "$DL_DIR/versions.tsv"
     say "Готово: $DL_DIR"; exit 0
@@ -203,8 +213,28 @@ remote_versions() {
 INST=$(remote_versions)
 iv() { echo "$INST" | awk -F '\t' -v id="$1" '$1 == id { print $2; exit }'; }
 
+INST_IDS=$(echo "$INST" | cut -f1 | tr '\n' ',')
 : > "$TMP/versions.tsv"
-download_all "$TMP" $ORDER
+if [ "$MODE" = status ]; then
+    download_all "$TMP" $(rows | cut -f1) >/dev/null
+elif [ -z "$ONLY$WITH" ] && [ "$ALL" = 0 ] && [ -t 0 ]; then
+    # запуск двойным щелчком: предлагаем необязательные программы, которых ещё нет на очках
+    opt=""
+    for id in $(rows | cut -f1); do
+        [ "$(col "$id" 3)" = 1 ] || inlist "$id" "$INST_IDS" || inlist "$id" "$WITHOUT" || ! latest_tag "$(col "$id" 2)" >/dev/null || opt="$opt $id"
+    done
+    if [ -n "$opt" ]; then
+        say "Ещё можно поставить"
+        for id in $opt; do printf '    %-12s %s - %s\n' "$id" "$(col "$id" 5)" "$(col "$id" 6)"; done
+        printf 'Впишите нужные через пробел, all - все, Enter - ничего: '; read -r a || a=""
+        for id in $a; do
+            if [ "$id" = all ]; then WITH=$(echo $opt | tr ' ' ',')
+            elif inlist "$id" "$(echo $opt | tr ' ' ',')"; then WITH="$WITH,$id"
+            else info "$id: нет в списке - пропускаю"; fi
+        done
+    fi
+fi
+if [ "$MODE" != status ]; then select_pkgs "$INST_IDS"; download_all "$TMP" $ORDER; fi
 
 if [ "$MODE" = status ]; then
     printf '%-14s %-18s %-18s\n' ПАКЕТ "НА ОЧКАХ" ПОСЛЕДНИЙ
@@ -236,7 +266,20 @@ cp "$TMP/xpkg/opt/bin/xreal-pkg" "$TMP/up/xreal-pkg"
 
 # ---- 6. загрузка и установка ------------------------------------------------------
 total=$(du -sk "$TMP/up" | cut -f1)
-free=$(pv free); [ -z "$free" ] || [ $((total / 1024 * 3)) -lt "$free" ] || die "мало места на очках: нужно ~$((total / 1024 * 3)) МБ, свободно $free МБ"
+# Сколько места нужно: архивы плюс распакованные пакеты; место прежних версий освобождается
+# по ходу установки, поэтому считаем самый тесный момент.
+OLD=$(run "cd /usrdata && for i in $(echo $NEED); do [ -f opt/var/pkg/\$i.list ] && echo \$i \$(tr '\\n' '\\0' < opt/var/pkg/\$i.list | xargs -0 ls -ln 2>/dev/null | awk '{ s += \$5 } END { print int(s / 1024) }'); done; true") || OLD=""
+net=0; peak=0
+for id in $NEED; do
+    u=$(( $(gzip -dc "$TMP/up/xreal-$id.tar.gz" | wc -c) / 1024 + 2048 ))
+    o=$(echo "$OLD" | awk -v id="$id" '$1 == id { print $2 + 0; exit }')
+    [ $((net + u)) -le $peak ] || peak=$((net + u))
+    net=$((net + u - ${o:-0}))
+done
+needmb=$(( (total + peak) / 1024 + 1 ))
+free=$(pv free); [ -z "$free" ] || [ "$needmb" -lt "$free" ] || die "мало места на очках: нужно $needmb МБ, свободно $free МБ.
+    Поставьте программы по частям (--only player,portal) или без больших (--without koreader,dictation)."
+info "нужно $needmb МБ, свободно ${free:-?} МБ"
 say "Передаю на очки ($((total / 1024)) МБ)"
 INC=/usrdata/.xpkg/incoming
 ( cd "$TMP/up" && tar cf - . ) | run "rm -rf $INC && mkdir -p $INC && tar xf - -C $INC && sync" || die "передача не удалась"

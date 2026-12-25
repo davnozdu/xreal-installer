@@ -5,14 +5,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Catalogue of on-glasses programs, read from this repository's `packages.tsv`, plus the
+ * Catalogue of on-glasses programs, read from `packages.tsv` of the installer's latest release, plus the
  * download side of an install: every archive comes from the GitHub release of its own repo
  * and is checked against that release's SHA256SUMS.txt, exactly as `pc/xreal-install.sh` does.
  */
 object Packages {
 
     const val INSTALLER_REPO = "davnozdu/xreal-installer"
-    const val CATALOG_URL = "https://raw.githubusercontent.com/$INSTALLER_REPO/main/packages.tsv"
     private const val GH = "https://github.com"
 
     data class Entry(
@@ -21,11 +20,17 @@ object Packages {
         val byDefault: Boolean,
         val deps: List<String>,
         val title: String,
+        val about: String,
     ) {
         val asset: String get() = "xreal-$id.tar.gz"
     }
 
-    fun download(): List<Entry> = parse(get(CATALOG_URL, 20_000).toString(Charsets.UTF_8))
+    /** The catalogue of the latest release, the same one the PC installers and the glasses use. */
+    fun download(): List<Entry> {
+        val tag = latestTag(INSTALLER_REPO) ?: throw IllegalStateException("GitHub не отвечает: нет каталога программ")
+        val url = "https://raw.githubusercontent.com/$INSTALLER_REPO/$tag/packages.tsv"
+        return parse(get(url, 20_000).toString(Charsets.UTF_8))
+    }
 
     fun parse(text: String): List<Entry> {
         val out = ArrayList<Entry>()
@@ -39,20 +44,21 @@ object Packages {
                 byDefault = parts[2].trim() == "1",
                 deps = parts[3].trim().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "-" },
                 title = parts[4].trim(),
+                about = parts[5].trim(),
             )
         }
         return out
     }
 
-    /** Packages to install by default, dependencies included, in catalogue order (deps first). */
-    fun order(all: List<Entry>): List<Entry> {
+    /** The [chosen] packages with their dependencies, in catalogue order (deps first). */
+    fun order(all: List<Entry>, chosen: Set<String>): List<Entry> {
         val byId = all.associateBy { it.id }
         val want = LinkedHashSet<String>()
         fun add(id: String) {
             if (!want.add(id)) return
             byId[id]?.deps?.forEach { add(it) }
         }
-        all.filter { it.byDefault }.forEach { add(it.id) }
+        all.filter { it.id in chosen }.forEach { add(it.id) }
         add("xpkg")
         return all.filter { it.id in want }
     }

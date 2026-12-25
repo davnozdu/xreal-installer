@@ -16,3 +16,8 @@ iptv	davnozdu/xreal-iptv	1	plex	IPTV	плейлист, EPG, избранное, 
 torrent	davnozdu/xreal-torrent	1	player	Торренты	свой BitTorrent-клиент: magnet, поиск, просмотр во время загрузки
 portal	davnozdu/xreal-portal	1	launcher	WEB-портал	файлы, терминал, настройки очков и обновления из браузера телефона или ПК
 tts	davnozdu/xreal-tts	0	launcher	Озвучка текста (бета)	офлайн-синтез русской речи Silero (модель 32 МБ)
+steamlink	davnozdu/xreal-steamlink	0	player	Steam Link (бета)	игры с компьютера или приставки со Steam: 1080p60, звук, вход по PIN
+boosteroid	davnozdu/xreal-boosteroid	0	player	Boosteroid (бета)	облачные игры; вход и геймпад через приложение XREAL Boosteroid на телефоне
+telegram	davnozdu/oxigram	0	player	Telegram (бета)	чтение каналов и чатов, фото, видео в плеере очков, экранная клавиатура
+koreader	davnozdu/xreal-koreader	0	launcher	KOReader (бета)	книги и комиксы, автопрокрутка; нужно около 75 МБ места
+retro	davnozdu/xreal-retro	0	launcher	Retro Games (бета)	старые приставки: Dendy, Sega, SNES, Game Boy и другие; игры кладёте сами

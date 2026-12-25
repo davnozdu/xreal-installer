@@ -53,11 +53,11 @@ latest_ver() { awk -F '\t' -v id="$1" '$1 == id { print $2; exit }' "$DB/latest.
 have_curl() { [ -x "$CURL" ] || command -v "$CURL" >/dev/null 2>&1; }
 fetch() {   # fetch <url> <dest>
     have_curl || die "нет $CURL (пакет xpkg не установлен) - обновляйте с компьютера установщиком"
-    "$CURL" -fsSL --retry 2 --connect-timeout 15 --cacert "$CA" -o "$2.part" "$1" && mv -f "$2.part" "$2"
+    "$CURL" -fsSL --retry 2 --connect-timeout 15 --speed-limit 1024 --speed-time 30 --cacert "$CA" -o "$2.part" "$1" && mv -f "$2.part" "$2"
 }
 resolve_tag() {   # resolve_tag <owner/repo> -> печатает тег последнего релиза или ничего
     have_curl || return 1
-    u=$("$CURL" -fsS --connect-timeout 15 --cacert "$CA" -o /dev/null -w '%{redirect_url}' "$GH/$1/releases/latest" 2>/dev/null) || return 1
+    u=$("$CURL" -fsS --connect-timeout 15 --max-time 30 --cacert "$CA" -o /dev/null -w '%{redirect_url}' "$GH/$1/releases/latest" 2>/dev/null) || return 1
     case "$u" in */releases/tag/*) echo "${u##*/releases/tag/}" ;; *) return 1 ;; esac
 }
 clock_hint() {
@@ -79,12 +79,17 @@ lock() {
 
 # ---- установка архива -------------------------------------------------------
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
-is_conf() { [ -f "$1" ] && grep -qxF "$2" "$1"; }
+is_conf() { [ -s "$1" ] && grep -qxF "$2" "$1"; }
 
 install_tar() {   # install_tar <file.tar.gz>
     f=$1
     stage=$WORK/stage.$$
     rm -rf "$stage"; mkdir -p "$stage" || die "нет места в $WORK"
+    # места должно хватить на весь распакованный пакет (плюс 2 МБ): иначе не начинаем
+    need=$(( $(gzip -dc "$f" 2>/dev/null | wc -c) / 1024 + 2048 ))
+    free=$(df -k "$U" 2>/dev/null | tail -1 | awk '{ print $4 }')
+    case "$free" in ""|*[!0-9]*) ;; *) [ "$need" -lt "$free" ] || { rm -rf "$stage"
+        die "${f##*/}: мало места на очках: нужно $((need / 1024)) МБ, свободно $((free / 1024)) МБ"; } ;; esac
     tar xzf "$f" -C "$stage" || { rm -rf "$stage"; die "архив повреждён: $f"; }
     id=$(cat "$stage/pkg/ID" 2>/dev/null); ver=$(cat "$stage/pkg/VERSION" 2>/dev/null)
     [ -n "$id" ] && [ -n "$ver" ] || { rm -rf "$stage"; die "в архиве нет pkg/ID или pkg/VERSION: $f"; }
@@ -104,7 +109,8 @@ install_tar() {   # install_tar <file.tar.gz>
         if [ -L "$stage/$rel" ]; then
             rm -f "$dst" && cp -a "$stage/$rel" "$dst" || die "$id: не записать $dst"
         else
-            cp -a "$stage/$rel" "$dst.xpkg-new" && mv -f "$dst.xpkg-new" "$dst" \
+            # перенос, а не копия: пакет не занимает место дважды
+            mv -f "$stage/$rel" "$dst.xpkg-new" && mv -f "$dst.xpkg-new" "$dst" \
                 || { rm -f "$dst.xpkg-new"; die "$id: не записать $dst (нет места?)"; }
         fi
         n=$((n + 1))
@@ -112,11 +118,10 @@ install_tar() {   # install_tar <file.tar.gz>
 
     # файлы прежней версии, которых нет в новой (конфиги остаются)
     if [ -f "$DB/$id.list" ]; then
-        while IFS= read -r rel; do
-            grep -qxF "$rel" "$new" && continue
+        awk 'NR == FNR { keep[$0]; next } !($0 in keep)' "$new" "$DB/$id.list" | while IFS= read -r rel; do
             is_conf "$DB/$id.conffiles" "$rel" && continue
             rm -f "$U/$rel"
-        done < "$DB/$id.list"
+        done
     fi
     mv -f "$new" "$DB/$id.list"
     if [ -f "$conf" ]; then cp -f "$conf" "$DB/$id.conffiles"; else rm -f "$DB/$id.conffiles"; fi

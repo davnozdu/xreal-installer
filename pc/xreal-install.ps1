@@ -4,6 +4,7 @@
 #   ... -With tts           необязательные пакеты (через запятую)
 #   ... -Only player,portal только эти (с зависимостями)
 #   ... -Without torrent    всё, кроме этих
+#   ... -All                вообще всё, вместе с бета-программами
 #   ... -Status             что стоит на очках и что новее
 #   ... -Address 169.254.2.1  другой адрес очков
 #   ... -Reboot / -NoReboot -Force -NoSelfUpdate
@@ -14,7 +15,7 @@
 param(
     [Alias("Address")][string]$Host_ = "", [int]$Port = 22, [string]$Key = "",
     [string]$With = "", [string]$Only = "", [string]$Without = "",
-    [switch]$Status, [switch]$Reboot, [switch]$NoReboot, [switch]$Force, [switch]$NoSelfUpdate, [switch]$NoPause
+    [switch]$All, [switch]$Status, [switch]$Reboot, [switch]$NoReboot, [switch]$Force, [switch]$NoSelfUpdate, [switch]$NoPause
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -78,7 +79,7 @@ if ((SumOf "$Tmp/xpkg.sums" "xreal-xpkg.tar.gz") -ne (Sha "$Tmp/xreal-xpkg.tar.g
 New-Item -ItemType Directory "$Tmp/xpkg" | Out-Null
 tar -xzf "$Tmp/xreal-xpkg.tar.gz" -C "$Tmp/xpkg"
 $rows = @(Get-Content -Encoding UTF8 "$Tmp/xpkg/opt/share/xpkg/packages.tsv" | Where-Object { $_ -and -not $_.StartsWith("#") } | ForEach-Object {
-    $c = $_ -split "`t"; [pscustomobject]@{ Id = $c[0]; Repo = $c[1]; Def = $c[2]; Deps = $c[3]; Name = $c[4] } })
+    $c = $_ -split "`t"; [pscustomobject]@{ Id = $c[0]; Repo = $c[1]; Def = $c[2]; Deps = $c[3]; Name = $c[4]; Desc = $c[5] } })
 $byId = @{}; foreach ($r in $rows) { $byId[$r.Id] = $r }
 Info "установщик $InstallerVersion, каталог $XT, пакетов: $($rows.Count)"
 function Split($s) { if ($s) { return @($s -split ',' | Where-Object { $_ }) } else { return @() } }
@@ -89,13 +90,21 @@ function Add($id) {
     if ($byId[$id].Deps -ne "-") { foreach ($d in Split $byId[$id].Deps) { Add $d } }
     $want.Add($id)
 }
-foreach ($r in $rows) {
-    if ($Only) { if ((Split $Only) -notcontains $r.Id) { continue } }
-    else { if (-not ($r.Def -eq "1" -or (Split $With) -contains $r.Id)) { continue }; if ((Split $Without) -contains $r.Id) { continue } }
-    Add $r.Id
+foreach ($id in (Split "$Only,$With,$Without")) { if (-not $byId.ContainsKey($id)) { Die "нет такого пакета: $id" } }
+# $have - что уже стоит на очках: необязательные программы оттуда тоже обновляем
+function SelectPkgs($have) {
+    $want.Clear()
+    foreach ($r in $rows) {
+        if ($Only) { if ((Split $Only) -notcontains $r.Id) { continue } }
+        else {
+            if (-not ($All -or $r.Def -eq "1" -or (Split $script:With) -contains $r.Id -or $have -contains $r.Id)) { continue }
+            if ((Split $Without) -contains $r.Id) { continue }
+        }
+        Add $r.Id
+    }
+    Add "xpkg"
+    return @($rows | Where-Object { $want.Contains($_.Id) } | ForEach-Object { $_.Id })
 }
-Add "xpkg"
-$order = @($rows | Where-Object { $want.Contains($_.Id) } | ForEach-Object { $_.Id })
 
 # 3. очки
 $sshOpts = @("-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa", "-o", "StrictHostKeyChecking=no",
@@ -135,6 +144,19 @@ $inst = @{}
 if ((PV "xpkg") -eq "yes") {
     foreach ($l in (Run 'cd /usrdata/opt/var/pkg 2>/dev/null && for f in *.version; do [ -f "$f" ] && echo "${f%.version}=$(cat $f)"; done; true')) { $p = $l -split '=', 2; if ($p.Count -eq 2) { $inst[$p[0]] = $p[1] } }
 }
+if (-not $Status -and -not $Only -and -not $With -and -not $All -and -not $NoPause -and -not [Console]::IsInputRedirected) {
+    # запуск двойным щелчком: предлагаем необязательные программы, которых ещё нет на очках
+    $opt = @($rows | Where-Object { $_.Def -ne "1" -and -not $inst[$_.Id] -and (Split $Without) -notcontains $_.Id -and (LatestTag $_.Repo) })
+    if ($opt.Count) {
+        Say "Ещё можно поставить"
+        foreach ($r in $opt) { Info ("{0,-12} {1} - {2}" -f $r.Id, $r.Name, $r.Desc) }
+        $a = @((Read-Host "Впишите нужные через пробел, all - все, Enter - ничего") -split '[ ,]+' | Where-Object { $_ })
+        $pick = @(foreach ($r in $opt) { if ($a -contains "all" -or $a -contains $r.Id) { $r.Id } })
+        foreach ($x in $a) { if ($x -ne "all" -and $pick -notcontains $x) { Info "$x`: нет в списке - пропускаю" } }
+        $With = $pick -join ","
+    }
+}
+$order = if ($Status) { @($rows | ForEach-Object { $_.Id }) } else { SelectPkgs @($inst.Keys) }
 $latest = [ordered]@{}
 foreach ($id in $order) {
     if ($id -eq "xpkg") { $latest[$id] = $XT; continue }
@@ -161,6 +183,28 @@ foreach ($id in $need) {
     Info "$id $t - sha256 ок"
 }
 $need = @($need | Where-Object { $skip -notcontains $_ })
+
+# Сколько места нужно: архивы плюс распакованные пакеты; место прежних версий освобождается по ходу
+function UnpackedBytes($f) {
+    $n = [long]0; $buf = New-Object byte[] 1048576
+    $in = [IO.File]::OpenRead($f); $gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+    try { while (($k = $gz.Read($buf, 0, $buf.Length)) -gt 0) { $n += $k } } finally { $gz.Close(); $in.Close() }
+    return $n
+}
+$old = @{}
+foreach ($l in (Run ('cd /usrdata && for i in ' + ($need -join ' ') + '; do [ -f opt/var/pkg/$i.list ] && echo $i=$(tr ''\n'' ''\0'' < opt/var/pkg/$i.list | xargs -0 ls -ln 2>/dev/null | awk ''{ s += $5 } END { print int(s / 1024) }''); done; true'))) { $p = $l -split '=', 2; if ($p.Count -eq 2) { $old[$p[0]] = [long]("0" + $p[1]) } }
+$net = [long]0; $peak = [long]0
+foreach ($id in $need) {
+    $u = [long]((UnpackedBytes "$up/xreal-$id.tar.gz") / 1024) + 2048
+    if ($net + $u -gt $peak) { $peak = $net + $u }
+    $net += $u; if ($old[$id]) { $net -= $old[$id] }
+}
+$needMb = [int](((Get-ChildItem $up -File | Measure-Object Length -Sum).Sum / 1024 + $peak) / 1024) + 1
+$freeMb = 0
+if ([int]::TryParse((PV "free"), [ref]$freeMb) -and $needMb -ge $freeMb) {
+    Die "мало места на очках: нужно $needMb МБ, свободно $freeMb МБ. Поставьте по частям (-Only player,portal) или без больших (-Without koreader,dictation)"
+}
+Info "нужно $needMb МБ, свободно $freeMb МБ"
 
 Say "Передаю на очки"
 $inc = "/usrdata/.xpkg/incoming"

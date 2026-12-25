@@ -3,6 +3,10 @@ plugins {
     id 'org.jetbrains.kotlin.android' version '2.0.21'
 }
 
+// Версия приходит из тега релиза (XREAL_VERSION=v1.2.3): по ней приложение узнаёт об обновлении.
+def appVersion = (System.getenv('XREAL_VERSION') ?: '0.2.0-dev').replaceFirst('^v', '')
+def appNumbers = appVersion.split('-')[0].tokenize('.')*.toInteger()
+
 android {
     namespace 'org.xrealflash'
     compileSdk 35
@@ -11,8 +15,8 @@ android {
         applicationId 'org.xrealflash'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.1.4'
+        versionCode appNumbers[0] * 10000 + appNumbers[1] * 100 + appNumbers[2]
+        versionName appVersion
     }
 
     sourceSets.main {

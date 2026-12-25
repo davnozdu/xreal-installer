@@ -16,6 +16,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.SynchronousQueue
 
 /**
  * One screen: check the glasses, fetch our firmware from the release, write it, then install
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var btnFlash: Button
     private lateinit var btnInstall: Button
     private lateinit var btnUpdate: Button
+    private lateinit var btnPhone: Button
     private lateinit var btnTerminal: Button
     private lateinit var btnSettingsBtn: Button
 
@@ -72,6 +74,7 @@ class MainActivity : Activity() {
         btnFlash = findViewById(R.id.btnFlash)
         btnInstall = findViewById(R.id.btnInstall)
         btnUpdate = findViewById(R.id.btnUpdate)
+        btnPhone = findViewById(R.id.btnPhone)
         btnTerminal = findViewById(R.id.btnTerminal)
         btnSettingsBtn = findViewById(R.id.btnSettings)
 
@@ -79,8 +82,9 @@ class MainActivity : Activity() {
         btnCheck.setOnClickListener { checkDevice() }
         btnDownload.setOnClickListener { fetchFirmware() }
         btnFlash.setOnClickListener { rootStep() }
-        btnInstall.setOnClickListener { startInstall(force = true) }
-        btnUpdate.setOnClickListener { startInstall(force = false) }
+        btnInstall.setOnClickListener { startInstall(ask = true) }
+        btnUpdate.setOnClickListener { startInstall(ask = false) }
+        btnPhone.setOnClickListener { phoneApps(quiet = false) }
         btnTerminal.setOnClickListener { startActivity(Intent(this, TerminalActivity::class.java)) }
         btnSettingsBtn.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
 
@@ -90,6 +94,7 @@ class MainActivity : Activity() {
             statusView.text = "Очки подключены. Нажмите «Проверить очки»."
         }
         refresh()
+        if (savedInstanceState == null) phoneApps(quiet = true)
     }
 
     override fun onResume() {
@@ -392,7 +397,7 @@ class MainActivity : Activity() {
     // -------------------------------------------------------------- packages
 
     /** Button 2/3: install every program (force) or only the newer versions. */
-    private fun startInstall(force: Boolean) {
+    private fun startInstall(ask: Boolean) {
         if (busy) return
         if (!Net.hasEthernet(this) && !Net.tunnelOpen()) {
             AlertDialog.Builder(this)
@@ -408,15 +413,15 @@ class MainActivity : Activity() {
         acquireWake()
         setBusy(true)
         progress.progress = 0
-        statusView.text = if (force) "Ставлю программы на очки…" else "Проверяю обновления программ…"
+        statusView.text = if (ask) "Смотрю, что есть на очках…" else "Проверяю обновления программ…"
         work {
             var ssh: Ssh? = null
             try {
                 val settings = Settings(this)
                 ssh = connectForRoot(settings)
-                runInstaller(ssh, force)
+                runInstaller(ssh, ask)
             } catch (t: Throwable) {
-                ui { fail(if (force) "Установка не удалась" else "Обновление не удалось", t) }
+                ui { fail(if (ask) "Установка не удалась" else "Обновление не удалось", t) }
             } finally {
                 runCatching { ssh?.close() }
                 ui {
@@ -564,7 +569,96 @@ class MainActivity : Activity() {
         throw IllegalStateException("Ключ записан, но вход по ключу не сработал: ${last?.message}")
     }
 
-    private fun runInstaller(session: Ssh, force: Boolean) {
+    /** The list with ticks; called from a worker thread, returns when the user has answered. */
+    private fun askPackages(catalog: List<Packages.Entry>, installed: Map<String, String>): Installer.Choice? {
+        val shown = catalog.filter { it.id != "xpkg" }
+        val ticks = BooleanArray(shown.size) { shown[it].byDefault || shown[it].id in installed }
+        val names = shown.map { entry ->
+            val version = installed[entry.id]?.let { " · стоит $it" } ?: ""
+            "${entry.title}$version\n${entry.about}"
+        }.toTypedArray<CharSequence>()
+        val answer = SynchronousQueue<List<Installer.Choice>>()
+        fun reply(force: Boolean?) {
+            val ids = shown.filterIndexed { i, _ -> ticks[i] }.map { it.id }.toSet()
+            val value = if (force == null) emptyList() else listOf(Installer.Choice(ids, force))
+            work { answer.put(value) }
+        }
+        ui {
+            if (isFinishing || isDestroyed) {
+                reply(null)
+                return@ui
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Что поставить на очки")
+                .setMultiChoiceItems(names, ticks) { _, i, on -> ticks[i] = on }
+                .setPositiveButton("Поставить") { _, _ -> reply(false) }
+                .setNeutralButton("Переставить заново") { _, _ -> reply(true) }
+                .setNegativeButton("Отмена") { _, _ -> reply(null) }
+                .setOnCancelListener { reply(null) }
+                .show()
+        }
+        return answer.take().firstOrNull()
+    }
+
+    /** Our apps on this phone. [quiet] = the check at start: speaks up only about an update. */
+    private fun phoneApps(quiet: Boolean) {
+        if (busy) return
+        if (!quiet) statusView.text = "Смотрю релизы приложений…"
+        work {
+            val states = PhoneApps.states(this)
+            ui {
+                if (isFinishing || isDestroyed || busy) return@ui
+                if (quiet) {
+                    val names = states.filter { it.installed != null && it.outdated }.map { "${it.app.title} ${it.latest}" }
+                    if (names.isNotEmpty()) log("есть обновления: ${names.joinToString(", ")} — кнопка «Приложения на телефоне»")
+                    return@ui
+                }
+                statusView.text = "Приложения на телефоне"
+                val names = states.map { state ->
+                    val now = when {
+                        state.latest == null -> if (state.installed == null) "релиз не найден" else "стоит ${state.installed}, релиз не найден"
+                        state.installed == null -> "поставить ${state.latest}"
+                        state.outdated -> "обновить ${state.installed} → ${state.latest}"
+                        else -> "стоит ${state.installed}, новее нет"
+                    }
+                    "${state.app.title}: $now\n${state.app.about}"
+                }.toTypedArray<CharSequence>()
+                AlertDialog.Builder(this)
+                    .setTitle("Приложения на телефоне")
+                    .setItems(names) { _, i -> if (states[i].outdated) installPhoneApp(states[i]) }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun installPhoneApp(state: PhoneApps.State) {
+        if (busy) return
+        setBusy(true)
+        progress.progress = 0
+        statusView.text = "Скачиваю ${state.app.title} ${state.latest}…"
+        work {
+            try {
+                val apk = PhoneApps.download(this, state) { done, total ->
+                    ui { progress.progress = if (total > 0) (done * 100 / total).toInt() else 0 }
+                }
+                ui { statusView.text = "Подтвердите установку в окне Android" }
+                PhoneApps.install(this, apk, state.app.packageName) { error ->
+                    ui {
+                        statusView.text = if (error == null) "${state.app.title} ${state.latest}: установлено"
+                        else "${state.app.title}: $error"
+                        log(statusView.text.toString())
+                    }
+                }
+            } catch (t: Throwable) {
+                ui { fail("${state.app.title} не поставить", t) }
+            } finally {
+                ui { setBusy(false) }
+            }
+        }
+    }
+
+    private fun runInstaller(session: Ssh, ask: Boolean) {
         val installer = Installer(
             session,
             cacheDir,
@@ -575,10 +669,14 @@ class MainActivity : Activity() {
                     statusView.text = "Программы: $percent%"
                 }
             },
-            force,
+            if (ask) ::askPackages else null,
         )
         val result = installer.run()
         ui {
+            if (result.cancelled) {
+                statusView.text = "Установка отменена."
+                return@ui
+            }
             progress.progress = 100
             val names = result.installed.joinToString(", ")
             statusView.text = when {
@@ -603,6 +701,7 @@ class MainActivity : Activity() {
         btnDownload.isEnabled = !value && (firmware == null || pkg == null)
         btnInstall.isEnabled = !value
         btnUpdate.isEnabled = !value
+        btnPhone.isEnabled = !value
         btnTerminal.isEnabled = !value
         btnSettingsBtn.isEnabled = !value
         btnFlash.isEnabled = !value

@@ -84,6 +84,13 @@
             android:text="3. Обновить приложения" />
 
         <Button
+            android:id="@+id/btnPhone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Приложения на телефоне" />
+
+        <Button
             android:id="@+id/btnTerminal"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

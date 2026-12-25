@@ -5,6 +5,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- «Приложения на телефоне»: обновить себя и наши программы из релизов GitHub -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <package android:name="org.xrealstream" />
+        <package android:name="org.xrealboosteroid" />
+    </queries>
+
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
 
     <application

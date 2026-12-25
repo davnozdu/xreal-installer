@@ -5,6 +5,11 @@ name: android
 # ставится поверх предыдущего.
 
 on:
+  workflow_call:            # release.yml: APK с версией из тега
+    inputs:
+      version:
+        required: true
+        type: string
   push:
     branches: ['main']
     paths:
@@ -52,6 +57,8 @@ jobs:
 
       - name: Build APK
         working-directory: android
+        env:
+          XREAL_VERSION: ${{ inputs.version }}
         run: ./gradlew --no-daemon --parallel --max-workers=4 assembleDebug assembleRelease
 
       - name: Collect outputs

@@ -50,7 +50,6 @@ mkpkg v1 "$W/xreal-demo.tar.gz"; publish demo/demo v1 "$W/xreal-demo.tar.gz"
 # real packages: mirror their latest public releases (those that exist)
 grep -v '^#' "$HERE/packages.tsv" | grep -v '^[[:space:]]*$' | while IFS="	" read -r id repo def _; do
     [ "$id" = xpkg ] && continue
-    [ "$def" = 1 ] || { echo "mirror: $id is optional (not installed by default) - skipped"; continue; }
     u=$(curl -fsS -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest" || true)
     case "$u" in */releases/tag/*) t=${u##*/tag/} ;; *) echo "mirror: $id has no release yet"; continue ;; esac
     d=$W/real-$id; mkdir -p "$d"
@@ -89,15 +88,23 @@ g 'grep -q "Xreal\|xreal-installer" /etc/dropbear/authorized_keys' || fail "ssh 
 g 'cat /usrdata/opt/var/pkg/demo.version' | grep -qx v1 || fail "demo v1 not recorded"
 g 'cat /usrdata/opt/demo/postinst.log' | grep -q "postinst v1 old=" || fail "postinst not run"
 g '/usrdata/opt/bin/xcurl --version' >/dev/null || fail "xcurl does not run on the glasses"
-# every mirrored real package must be recorded with its version
-for f in "$M"/*/*/LATEST; do
-    r=${f%/LATEST}; r=${r#$M/}
-    id=$(grep -v '^#' "$W/src/packages.tsv" | awk -F '\t' -v r="$r" '$2 == r { print $1; exit }')
-    [ -n "$id" ] || continue
-    t=$(cat "$f"); v=$(g "cat /usrdata/opt/var/pkg/$id.version 2>/dev/null" || true)
-    [ "$v" = "$t" ] || fail "$id: on glasses '$v', expected $t"
-    ok "$id $t installed"
-done
+# every mirrored real package must be recorded with its version; the optional ones only when asked for
+check_real() {   # check_real <0|1: optional ones too>
+    for f in "$M"/*/*/LATEST; do
+        r=${f%/LATEST}; r=${r#$M/}
+        id=$(grep -v '^#' "$W/src/packages.tsv" | awk -F '\t' -v r="$r" '$2 == r { print $1; exit }')
+        [ -n "$id" ] || continue
+        def=$(awk -F '\t' -v id="$id" '$1 == id { print $3 }' "$W/src/packages.tsv")
+        t=$(cat "$f"); v=$(g "cat /usrdata/opt/var/pkg/$id.version 2>/dev/null" || true)
+        if [ "$def" = 1 ] || [ "$1" = 1 ]; then
+            [ "$v" = "$t" ] || fail "$id: on glasses '$v', expected $t"
+            ok "$id $t installed"
+        else
+            [ -z "$v" ] || fail "$id is optional but was installed without asking"
+        fi
+    done
+}
+check_real 0
 if g 'test -f /usrdata/opt/var/pkg/launcher.version'; then
     g 'grep -q "/usrdata/run.sh" /usr/usrdata/run.sh' || fail "boot hook stub missing in /usr/usrdata/run.sh"
     g 'test -x /usrdata/run.sh && test -x /usrdata/opt/rc.unslung && test -x /usrdata/opt/bin/optctl' || fail "boot chain incomplete"
@@ -111,6 +118,24 @@ fi
 out=$(run_installer 2>&1) || fail "second run failed"
 echo "$out" | grep -q "Всё актуально" || { echo "$out"; fail "second run reinstalled something"; }
 ok "idempotent re-run"
+
+# 4b. the optional programs: all at once, then an old one is updated without naming it again
+if [ "$FLAVOUR" = pwsh ]; then run_installer -All || fail "-All"; else run_installer --all || fail "--all"; fi
+check_real 1
+if g 'test -f /usrdata/opt/var/pkg/boosteroid.version'; then
+    g 'echo v0.0.1 > /usrdata/opt/var/pkg/boosteroid.version'
+    run_installer || fail "update with optional packages"
+    check_real 1
+    ok "an installed optional package is updated by a plain run"
+fi
+# every program in the menu starts something that exists
+g 'for f in /usrdata/opt/packages/*/app.conf; do x=$(sed -n "s/^exec=//p" $f); [ -z "$x" ] || [ -x "$x" ] || { echo "$f: $x"; exit 1; }; done' || fail "app.conf points nowhere"
+# too little room: refused before anything is touched
+g 'mv /bin/df /bin/df.real; printf "#!/bin/sh\necho x; echo a 9 9 1 9 /usrdata\n" > /bin/df; chmod +x /bin/df'
+if [ "$FLAVOUR" = pwsh ]; then run_installer -Force >"$W/full.txt" 2>&1 && fail "full disk accepted"; else run_installer --force >"$W/full.txt" 2>&1 && fail "full disk accepted"; fi
+grep -q "мало места" "$W/full.txt" || { cat "$W/full.txt"; fail "no message about the full disk"; }
+g 'mv -f /bin/df.real /bin/df'
+ok "full disk refused"
 
 # 5. user edits a config; demo v2 is released; the GLASSES update themselves (portal path)
 g 'echo "my setting" > /usrdata/opt/var/demo.conf'
