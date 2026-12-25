@@ -137,6 +137,19 @@ grep -q "мало места" "$W/full.txt" || { cat "$W/full.txt"; fail "no mes
 g 'mv -f /bin/df.real /bin/df'
 ok "full disk refused"
 
+# 4c. an old installer replaces itself with the released one and goes on with the same arguments
+mkdir -p "$W/old"
+for f in xreal-install.sh xreal-install.ps1; do sed "s/$VER/v0.0.0-old/" "$W/dist/$f" > "$W/old/$f"; done
+if [ "$FLAVOUR" = pwsh ]; then
+    pwsh -NoProfile -File "$W/old/xreal-install.ps1" -Address 127.0.0.1 -Port $PORT_SSH -NoReboot -NoPause -Only demo >"$W/self.txt" 2>&1 || { cat "$W/self.txt"; fail "self-update"; }
+    cmp "$W/old/xreal-install.ps1" "$W/dist/xreal-install.ps1" || { cat "$W/self.txt"; fail "installer did not update itself"; }
+else
+    sh "$W/old/xreal-install.sh" --host 127.0.0.1 --port $PORT_SSH --no-reboot --only demo >"$W/self.txt" 2>&1 || { cat "$W/self.txt"; fail "self-update"; }
+    cmp "$W/old/xreal-install.sh" "$W/dist/xreal-install.sh" || { cat "$W/self.txt"; fail "installer did not update itself"; }
+fi
+grep -q "установщик $VER" "$W/self.txt" || { cat "$W/self.txt"; fail "the new installer did not take over"; }
+ok "installer updates itself"
+
 # 5. user edits a config; demo v2 is released; the GLASSES update themselves (portal path)
 g 'echo "my setting" > /usrdata/opt/var/demo.conf'
 mkpkg v2 "$W/xreal-demo.tar.gz"; publish demo/demo v2 "$W/xreal-demo.tar.gz"

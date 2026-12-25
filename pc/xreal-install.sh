@@ -75,7 +75,9 @@ sum_of() {   # sum_of <sums-file> <asset>
 }
 
 # ---- 1. самообновление -----------------------------------------------------
-if [ "$SELF_UPDATE" = 1 ] && [ "$INSTALLER_VERSION" != "@INSTALLER_VERSION@" ] && [ "$MODE" != download ]; then
+# сборка подставляет версию вместо каждого @...@ в файле, поэтому сравниваем только с началом "@"
+case "$INSTALLER_VERSION" in @*) SELF_UPDATE=0 ;; esac
+if [ "$SELF_UPDATE" = 1 ] && [ "$MODE" != download ]; then
     if t=$(latest_tag "$INSTALLER_REPO") && [ "$t" != "$INSTALLER_VERSION" ]; then
         say "Есть новый установщик $t (у вас $INSTALLER_VERSION) - обновляюсь"
         if fetch "$GH/$INSTALLER_REPO/releases/download/$t/SHA256SUMS.txt" "$TMP/self.sums" &&
