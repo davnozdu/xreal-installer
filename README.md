@@ -22,7 +22,15 @@ GitHub-релизов** этих репозиториев, каждый файл
 | WEB-портал | файлы, терминал, **настройки очков и обновления** из браузера телефона или ПК |
 | Озвучка текста (бета) | не ставится по умолчанию, только `--with tts` |
 | Модули ядра | tun, cifs, zram: проверка ABI ядра перед загрузкой |
+| **Steam Link (бета)** | игры с компьютера или приставки со Steam: 1080p60, звук, вход по PIN |
+| **Boosteroid (бета)** | облачные игры; вход и геймпад через приложение на телефоне |
+| **Telegram (бета)** | каналы и чаты, фото, видео в плеере очков |
+| **KOReader (бета)** | книги и комиксы, автопрокрутка; нужно около 75 МБ места |
+| **Retro Games (бета)** | старые приставки: Dendy, Sega, SNES, Game Boy и другие; игры кладёте сами |
 | USB-туннель | видео, управление и интернет очков через телефон без раздачи; включается в настройках очков; телефонная часть — модуль cast_cancel (root) или XREAL Stream |
+
+Бета-программы сами не ставятся: установщик предложит их списком. Те, что уже стоят, обновляются вместе со
+всем остальным. KOReader и Retro Games на живых очках ещё не проверены.
 
 Подробно о каждом пакете: [docs/PACKAGES.md](docs/PACKAGES.md). Кнопки во всех программах:
 [docs/BUTTONS.md](docs/BUTTONS.md).
@@ -62,8 +70,9 @@ GitHub-релизов** этих репозиториев, каждый файл
 
 ## Прошивка прямо с телефона (Android, без root)
 
-Тем, у кого нет компьютера: APK **XREAL Прошивальщик** (`android/`, артефакт `xreal-flasher-apk`
-в Actions этого репозитория) прошивает очки с телефона по USB.
+Тем, у кого нет компьютера: APK **XREAL Прошивальщик** (`xreal-flasher-<версия>.apk` в
+[последнем релизе](https://github.com/davnozdu/xreal-installer/releases/latest)) ставит и обновляет программы на очках
+с телефона по USB. Запись самой прошивки с телефона пока выключена: она не проверена на живых очках.
 
 - компьютер и root на телефоне не нужны, только разрешение Android на доступ к USB;
 - прошивку приложение скачивает **само** из последнего релиза
@@ -71,8 +80,9 @@ GitHub-релизов** этих репозиториев, каждый файл
   `SHA256SUMS.txt` — подсунуть чужой BIN нельзя;
 - перед записью проверяется модель: One Pro, SoC `15.1.03.603_20260914`, поддерживаемый Pilot и SKU
   `X1112010`/`X1112011`. Для One и 1S приложение откажется писать;
-- программы ставятся из этого же приложения: SSH-клиент внутри APK, кнопка «Установить программы» и
-  терминал очков. Пароль по умолчанию `Xreal#Root26`, свой можно вписать в настройках.
+- программы ставятся из этого же приложения: кнопка «Поставить приложения» показывает список с галочками,
+  «Обновить приложения» обновляет всё, что уже стоит, есть терминал очков;
+- кнопка «Приложения на телефоне» ставит и обновляет само приложение, XREAL Stream и XREAL Boosteroid. Пароль по умолчанию `Xreal#Root26`, свой можно вписать в настройках.
 
 Подробности: [android/README.md](android/README.md).
 
@@ -105,13 +115,14 @@ GitHub-релизов** этих репозиториев, каждый файл
 sh xreal-install.sh                    # поставить/обновить всё по умолчанию
 sh xreal-install.sh --status           # что стоит на очках и что вышло
 sh xreal-install.sh --only player      # только плеер (и то, без чего он не работает)
-sh xreal-install.sh --with tts         # плюс необязательный пакет
+sh xreal-install.sh --with telegram,steamlink   # плюс необязательные пакеты
+sh xreal-install.sh --all              # вообще всё, вместе с бета-программами
 sh xreal-install.sh --without torrent  # всё, кроме торрентов
 sh xreal-install.sh --force            # переставить, даже если версии совпадают
 sh xreal-install.sh --download-only DIR  # только скачать и проверить архивы
 ```
 
-В Windows те же параметры у `xreal-install.ps1`: `-Status`, `-Only player`, `-With tts`, `-Without torrent`,
+В Windows те же параметры у `xreal-install.ps1`: `-Status`, `-Only player`, `-With telegram,steamlink`, `-All`, `-Without torrent`,
 `-Force`, `-Reboot`, `-NoReboot`, `-Address 169.254.2.1`.
 
 ## Шаг 3. Пользоваться
@@ -166,6 +177,11 @@ Android. Кто хочет, ставит на NAS или компьютер са
 | [xreal-tts](https://github.com/davnozdu/xreal-tts) | озвучка текста (бета) |
 | [xreal-kmods](https://github.com/davnozdu/xreal-kmods) | модули ядра |
 | [xreal-xbulk](https://github.com/davnozdu/xreal-xbulk) | USB-туннель к телефону |
+| [xreal-steamlink](https://github.com/davnozdu/xreal-steamlink) | Steam Link (бета) |
+| [xreal-boosteroid](https://github.com/davnozdu/xreal-boosteroid) | Boosteroid (бета) и приложение для телефона |
+| [oxigram](https://github.com/davnozdu/oxigram/tree/device) | Telegram (бета), ветка `device` |
+| [xreal-koreader](https://github.com/davnozdu/xreal-koreader) | KOReader (бета) |
+| [xreal-retro](https://github.com/davnozdu/xreal-retro) | старые приставки (бета) |
 
 **Прошивка:**
 [xreal-one-pro-russian](https://github.com/davnozdu/xreal-one-pro-russian) (наш форк с root и ускорениями)
@@ -187,13 +203,16 @@ Android. Кто хочет, ставит на NAS или компьютер са
 **Чужие проекты внутри:** [tinyasr](https://github.com/dkaraush/tinyasr) (распознавание речи, GPL-3.0),
 [Silero VAD](https://github.com/snakers4/silero-vad), [FFmpeg](https://ffmpeg.org),
 [static-curl](https://github.com/stunnel/static-curl) (curl с TLS для очков),
-[dufs](https://github.com/sigoden/dufs) (файловый сервер портала).
+[dufs](https://github.com/sigoden/dufs) (файловый сервер портала), [KOReader](https://github.com/koreader/koreader),
+[Oxigram](https://github.com/davnozdu/oxigram) (клиент Telegram), [ihslib](https://github.com/davnozdu/ihslib) (протокол Steam Link),
+ядра [libretro](https://www.libretro.com) (Retro Games).
 
 ## Если что-то не так
 
 | Проблема | Что делать |
 |---|---|
 | «очки не найдены» | кабель должен передавать данные; подождите 30 с после включения; `ping 169.254.1.1`. Если очки на `169.254.2.1`, запустите с `--host 169.254.2.1` |
+| «мало места на очках» | установщик считает место заранее и ничего не трогает: ставьте по частям (`--only`) или без больших (`--without koreader,dictation`) |
 | пароль не подходит | на очках не та прошивка: прошейте BIN из шага 1 |
 | «Permission denied (publickey)» после смены очков | удалите `~/.ssh/xreal_installer_rsa*` и запустите снова |
 | нет картинки по DP после установки | новые очки работают со штатным Pilot (`pilot_autostart=1`). Режим «DP без Pilot» требует таблиц калибровки этих очков; без них лаунчер сам оставляет Pilot |

@@ -17,9 +17,17 @@
 | `torrent` | [xreal-torrent](https://github.com/davnozdu/xreal-torrent) | да | player | `/usrdata/xtorr`, `opt/packages/torrent` |
 | `portal` | [xreal-portal](https://github.com/davnozdu/xreal-portal) | да | launcher | `opt/bin/xreal-portal`, `dufs`, `files.sh`, страница портала |
 | `tts` | [xreal-tts](https://github.com/davnozdu/xreal-tts) | нет | launcher | озвучка текста Silero (бета) |
+| `steamlink` | [xreal-steamlink](https://github.com/davnozdu/xreal-steamlink) | нет | player | `opt/bin/xreal-steamlink`, `opt/packages/steamlink`. HEVC включается сам, если плеер его умеет, иначе H.264 |
+| `boosteroid` | [xreal-boosteroid](https://github.com/davnozdu/xreal-boosteroid) | нет | player | `opt/bin/xreal-boosteroid`, `opt/packages/boosteroid`; на телефон нужен `xreal-boosteroid-phone.apk` |
+| `telegram` | [oxigram](https://github.com/davnozdu/oxigram) | нет | player | `opt/packages/telegram`; аккаунт хранится в `home/` и при обновлении не трогается |
+| `koreader` | [xreal-koreader](https://github.com/davnozdu/xreal-koreader) | нет | launcher | `opt/packages/koreader`, около 75 МБ; книги в `/media_data/books` |
+| `retro` | [xreal-retro](https://github.com/davnozdu/xreal-retro) | нет | launcher | `opt/packages/retro`; игры в `/media_data/roms`. Геймпад с телефона требует XREAL Stream 0.7 |
 
 Если у репозитория ещё нет релиза с архивом `xreal-<id>.tar.gz`, установщик пишет об этом и пропускает
 пакет, остальные ставятся.
+
+Необязательный пакет ставится по просьбе (`--with`, `--all`, список в установщике, галочка в приложении для
+телефона). Дальше он обновляется вместе со всеми, называть его снова не нужно.
 
 ## Настройки, которые обновления не трогают
 
@@ -33,6 +41,7 @@
 | `/usrdata/opt/var/nfs.conf` | filemanager |
 | `/usrdata/opt/var/youtube.conf`, `opt/var/torsher.conf` | plex |
 | `/usrdata/opt/var/iptv.conf` | iptv |
+| `/usrdata/opt/packages/steamlink/app.conf` | steamlink |
 | `/usrdata/opt/var/actions.tsv`, `opt/var/files.conf` | portal |
 
 ## Новые очки
