@@ -252,7 +252,19 @@ cmd_install_file() {
     rc=0
     while [ $# -gt 0 ]; do
         f=$1; shift
-        case "${1:-}" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) want=$1; shift ;; *) want="" ;; esac
+        want=""
+        # A second archive can start with hexadecimal digits too. Reject an
+        # invalid digest before installing anything from this archive.
+        if [ "$#" -gt 0 ]; then
+            case "$1" in
+                *[!0-9a-f]*) [ -f "$1" ] || die "ожидался файл или SHA256 после $f" ;;
+                *) if [ "${#1}" -eq 64 ]; then
+                       want=$1; shift
+                   else
+                       [ -f "$1" ] || die "неверная длина SHA256 для $f"
+                   fi ;;
+            esac
+        fi
         [ -f "$f" ] || die "нет файла $f"
         if [ -n "$want" ] && [ "$want" != "$(sha_of "$f")" ]; then die "sha256 не совпал: $f"; fi
         ( install_tar "$f" ) || rc=1
@@ -276,15 +288,15 @@ cmd_remove() {
 
 # ---- разбор аргументов ------------------------------------------------------
 cmd=${1:-status}; [ $# -gt 0 ] && shift
-args=""
+# Rotate the original arguments once so spaces and glob characters survive.
 for a in "$@"; do
+    shift
     case "$a" in
         --tsv) TSV=1 ;;
         --bg) BG=1 ;;
-        *) args="$args $a" ;;
+        *) set -- "$@" "$a" ;;
     esac
 done
-set -- $args
 
 if [ "$BG" = 1 ]; then
     # fully detached (own session, no inherited pipes): the portal's /api/exec returns at once
