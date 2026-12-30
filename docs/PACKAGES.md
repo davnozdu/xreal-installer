@@ -22,6 +22,7 @@
 | `telegram` | [oxigram](https://github.com/davnozdu/oxigram) | нет | player | `opt/packages/telegram`; аккаунт хранится в `home/` и при обновлении не трогается |
 | `koreader` | [xreal-koreader](https://github.com/davnozdu/xreal-koreader) | нет | launcher | `opt/packages/koreader`, около 75 МБ; книги в `/media_data/books` |
 | `retro` | [xreal-retro](https://github.com/davnozdu/xreal-retro) | нет | launcher | `opt/packages/retro`; игры в `/media_data/roms`. Геймпад с телефона требует XREAL Stream 0.7 |
+| `ilook` | [xreal-ilook](https://github.com/davnozdu/xreal-ilook) | нет | player | `/usrdata/ilook`, `opt/packages/ilook`; ссылка на портал в `/media_data/ilook.txt`, обновления её не трогают |
 
 Если у репозитория ещё нет релиза с архивом `xreal-<id>.tar.gz`, установщик пишет об этом и пропускает
 пакет, остальные ставятся.

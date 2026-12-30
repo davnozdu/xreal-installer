@@ -182,6 +182,7 @@ Android. Кто хочет, ставит на NAS или компьютер са
 | [oxigram](https://github.com/davnozdu/oxigram/tree/device) | Telegram (бета), ветка `device` |
 | [xreal-koreader](https://github.com/davnozdu/xreal-koreader) | KOReader (бета) |
 | [xreal-retro](https://github.com/davnozdu/xreal-retro) | старые приставки (бета) |
+| [xreal-ilook](https://github.com/davnozdu/xreal-ilook) | видеопортал iLook (бета), нужна своя подписка |
 
 **Прошивка:**
 [xreal-one-pro-russian](https://github.com/davnozdu/xreal-one-pro-russian) (наш форк с root и ускорениями)
